@@ -186,6 +186,14 @@ class BfsgCheckCommand extends Command
     private function assertOptionCombinations(): void
     {
         $given = fn (string $option): bool => $this->input->hasParameterOption('--'.$option, true);
+
+        // A bare `--min-score $UNSET` yields null (or '' with `=`): the option would be read as "not given" and a gate switched off.
+        foreach (['min-score', 'as', 'output'] as $option) {
+            if ($given($option) && ($this->option($option) === null || $this->option($option) === '')) {
+                throw new InvalidArgumentException("--{$option} needs a value.");
+            }
+        }
+
         $auth = array_values(array_filter(self::AUTH_OPTIONS, fn (string $option) => (bool) $this->option($option)));
 
         if ($this->option('browser')) {

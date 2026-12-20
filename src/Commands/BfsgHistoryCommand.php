@@ -132,27 +132,79 @@ class BfsgHistoryCommand extends Command
         $this->info('Score trend for: '.self::escape($url));
         $this->newLine();
 
-        $rows = $reports->map(fn ($r) => [
+        $sets = $this->analyzerSets($reports->all());
+        $full = $this->largestSet($sets);
+        $reference = $sets[$reports->count() - 1] ?? $full;
+        $partial = array_map(fn (array $set) => $set !== $full, $sets);
+
+        $rows = $reports->map(fn ($r, $i) => [
             $r->created_at->format('Y-m-d H:i'),
             $this->score($r->score),
             $r->grade,
             $r->total_violations,
+            ...($partial[$i] || in_array(true, $partial, true) ? [$partial[$i] ? self::escape(Str::limit('partial: '.implode(', ', $sets[$i]), 24)) : ''] : []),
         ])->toArray();
 
         $this->table(
-            ['Date', 'Score', 'Grade', 'Violations'],
+            ['Date', 'Score', 'Grade', 'Violations', ...(in_array(true, $partial, true) ? ['Analyzers'] : [])],
             $rows
         );
 
-        if ($reports->count() >= 2) {
-            $first = (int) round($reports->first()->score);
-            $last = (int) round($reports->last()->score);
+        $comparable = $reports->filter(fn ($r, $i) => $sets[$i] === $reference)->values();
+
+        if ($comparable->count() >= 2) {
+            $first = (int) round($comparable->first()->score);
+            $last = (int) round($comparable->last()->score);
             $diff = $last - $first;
             $direction = $diff > 0 ? 'improved' : ($diff < 0 ? 'declined' : 'unchanged');
             $this->info('Trend: '.$direction.' by '.abs($diff).' points');
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * The sorted analyzer names of each report (`metadata.analyzers`). Two runs are comparable when these lists are
+     * equal; a row without the key (stored by 3.1.x) counts as a full run: it takes the largest set present in the
+     * window, so it is comparable with that set and with other rows without the key.
+     *
+     * @param  list<BfsgReport>  $reports
+     * @return list<list<string>>
+     */
+    private function analyzerSets(array $reports): array
+    {
+        $sets = array_map(function (BfsgReport $report): ?array {
+            $names = $report->metadata['analyzers'] ?? null;
+
+            if (! is_array($names) || ! array_is_list($names) || array_filter($names, 'is_string') !== $names) {
+                return null;
+            }
+
+            sort($names);
+
+            return $names;
+        }, $reports);
+
+        $largest = $this->largestSet(array_values(array_filter($sets, fn (?array $set) => $set !== null)));
+
+        return array_map(fn (?array $set) => $set ?? $largest, $sets);
+    }
+
+    /**
+     * @param  list<list<string>>  $sets
+     * @return list<string> the set with the most analyzers; the latest of equals
+     */
+    private function largestSet(array $sets): array
+    {
+        $largest = [];
+
+        foreach ($sets as $set) {
+            if (count($set) >= count($largest)) {
+                $largest = $set;
+            }
+        }
+
+        return $largest;
     }
 
     protected function cleanup(): int

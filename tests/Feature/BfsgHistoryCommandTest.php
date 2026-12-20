@@ -109,6 +109,56 @@ class BfsgHistoryCommandTest extends TestCase
             ->expectsOutputToContain('Trend: improved by 20 points');
     }
 
+    /** @param list<string>|null $analyzers null: a row stored by 3.1.x without the key */
+    private function storeRun(float $score, string $date, ?array $analyzers): void
+    {
+        BfsgReport::create(['url' => 'https://example.com', 'total_violations' => 1, 'score' => $score, 'grade' => 'C', 'metadata' => $analyzers === null ? ['source' => 'bfsg:check'] : ['analyzers' => $analyzers]])
+            ->forceFill(['created_at' => $date])
+            ->save();
+    }
+
+    public function test_trend_line_compares_only_runs_with_the_same_analyzers(): void
+    {
+        $this->storeRun(70, '2026-01-01 10:00', ['headings', 'images']);
+        $this->storeRun(100, '2026-02-01 10:00', ['headings']);
+        $this->storeRun(80, '2026-03-01 10:00', ['headings', 'images']);
+
+        $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
+            ->assertSuccessful()
+            ->expectsTable(['Date', 'Score', 'Grade', 'Violations', 'Analyzers'], [
+                ['2026-01-01 10:00', '70%', 'C', 1, ''],
+                ['2026-02-01 10:00', '100%', 'C', 1, 'partial: headings'],
+                ['2026-03-01 10:00', '80%', 'C', 1, ''],
+            ])
+            ->expectsOutputToContain('Trend: improved by 10 points');
+    }
+
+    public function test_rows_without_analyzers_count_as_full_runs(): void
+    {
+        $this->storeRun(60, '2026-01-01 10:00', null);
+        $this->storeRun(100, '2026-02-01 10:00', ['headings']);
+        $this->storeRun(75, '2026-03-01 10:00', ['headings', 'images']);
+        $this->storeRun(50, '2026-04-01 10:00', null);
+
+        $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
+            ->assertSuccessful()
+            ->expectsOutputToContain('Trend: declined by 10 points');
+    }
+
+    public function test_trend_over_runs_without_analyzers_has_no_extra_column(): void
+    {
+        $this->storeRun(60, '2026-01-01 10:00', null);
+        $this->storeRun(70, '2026-02-01 10:00', null);
+
+        $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
+            ->assertSuccessful()
+            ->expectsTable(['Date', 'Score', 'Grade', 'Violations'], [
+                ['2026-01-01 10:00', '60%', 'C', 1],
+                ['2026-02-01 10:00', '70%', 'C', 1],
+            ])
+            ->expectsOutputToContain('Trend: improved by 10 points');
+    }
+
     public function test_trend_requires_url(): void
     {
         $this->artisan('bfsg:history', ['--trend' => true])

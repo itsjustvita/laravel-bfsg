@@ -28,19 +28,24 @@ final class ReportRepository
      * Store a report and all its findings in one transaction on the bfsg connection. The URL is stored like the
      * middleware stores it: without query string and fragment (signatures, tokens), cut to URL_LENGTH characters.
      *
+     * The metadata always carries `analyzers`: the sorted names of the analyzers that ran (AnalysisResult::analyzersRun()),
+     * so a partial run (--only/--except) can be told from a full one. Rows stored by 3.1.x have no such key.
+     *
      * @param  array<string, mixed>  $metadata  merged into the report's metadata column
      */
     public function store(AnalysisResult $result, array $metadata = []): BfsgReport
     {
         return (new BfsgReport)->getConnection()->transaction(function () use ($result, $metadata) {
             $stats = $this->scores->stats($result);
+            $analyzers = $result->analyzersRun();
+            sort($analyzers);
 
             $report = BfsgReport::create([
                 'url' => self::storedUrl((string) ($result->url() ?? '')),
                 'total_violations' => $stats['total_issues'],
                 'score' => $stats['compliance_score'],
                 'grade' => $stats['grade'],
-                'metadata' => array_merge(['compliance_level' => config('bfsg.compliance_level', 'AA'), 'locale' => $result->locale()], $metadata),
+                'metadata' => array_merge(['compliance_level' => config('bfsg.compliance_level', 'AA'), 'locale' => $result->locale(), 'analyzers' => $analyzers], $metadata),
             ]);
 
             $now = now();

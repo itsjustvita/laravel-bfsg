@@ -59,7 +59,7 @@ class ReportRepositoryTest extends TestCase
         $this->assertSame(95.0, $report->fresh()->score);
         $this->assertInstanceOf(CarbonInterface::class, $report->fresh()->created_at);
         $this->assertSame('B', $report->grade);
-        $this->assertSame(['compliance_level' => 'AA', 'locale' => 'de', 'source' => 'test'], $report->metadata);
+        $this->assertSame(['compliance_level' => 'AA', 'locale' => 'de', 'analyzers' => ['images', 'links'], 'source' => 'test'], $report->metadata);
 
         $image = $report->violations()->where('key', 'images.missing_alt')->sole();
         $this->assertSame('images', $image->analyzer);
@@ -82,6 +82,13 @@ class ReportRepositoryTest extends TestCase
         $link = $report->violations()->where('key', 'links.missing_noopener')->sole();
         $this->assertNull($link->wcag_rule);
         $this->assertTrue($link->context['auto_fixable']);
+    }
+
+    public function test_stored_report_names_the_analyzers_that_ran_sorted(): void
+    {
+        $result = new AnalysisResult([], ['links', 'headings', 'images'], 'https://example.com/', 'en');
+
+        $this->assertSame(['headings', 'images', 'links'], (new ReportRepository)->store($result)->fresh()->metadata['analyzers']);
     }
 
     public function test_a_clean_result_is_stored_as_a_report_without_violations(): void

@@ -644,6 +644,77 @@ class CommandsTest extends TestCase
         $this->assertSame(1, BfsgReport::forUrl('http://example.com'.$path.'?utm_source=x')->count(), 'the pasted long URL finds its report');
     }
 
+    /** @return array<string, array{0: string, 1: int}> command line (real argv parsing), exit code */
+    public static function valueOptionsAsToday(): array
+    {
+        return [
+            '--min-score=80' => ['--min-score=80', 0],
+            '--only=contrast' => ['--only=contrast', 0],
+            '--only=' => ['--only=', 0],
+            'bare --only' => ['--only', 0],
+            '--except=' => ['--except=', 0],
+            '--locale=' => ['--locale=', 2],
+            'bare --locale' => ['--locale', 0],
+        ];
+    }
+
+    #[DataProvider('valueOptionsAsToday')]
+    public function test_value_options_that_stay_as_they_are(string $options, int $expected): void
+    {
+        $this->fakeSite();
+        $output = new CapturedOutput;
+
+        $this->assertSame($expected, Artisan::call('bfsg:check http://example.com/page '.$options, [], $output));
+    }
+
+    public function test_output_with_a_value_still_writes_the_file(): void
+    {
+        $this->fakeSite();
+        $path = sys_get_temp_dir().'/bfsg-u9-'.bin2hex(random_bytes(4)).'.json';
+
+        $this->assertSame(0, Artisan::call('bfsg:check http://example.com/page --format=json --output='.$path, [], new CapturedOutput));
+        $this->assertFileExists($path);
+        unlink($path);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function valueOptionsWithoutValue(): array
+    {
+        return [
+            'bare --min-score' => ['--min-score', '--min-score'],
+            '--min-score=' => ['--min-score=', '--min-score'],
+            'bare --as' => ['--as', '--as'],
+            '--as=' => ['--as=', '--as'],
+            'bare --output' => ['--format=json --output', '--output'],
+            '--output=' => ['--format=json --output=', '--output'],
+        ];
+    }
+
+    #[DataProvider('valueOptionsWithoutValue')]
+    public function test_value_options_given_without_a_value_exit_2(string $options, string $named): void
+    {
+        $this->fakeSite(self::ERRORS);
+        $output = new CapturedOutput;
+
+        $exitCode = Artisan::call('bfsg:check http://example.com/page '.$options, [], $output);
+
+        $this->assertSame(2, $exitCode);
+        $this->assertStringContainsString($named, $output->stderr());
+        Http::assertNothingSent();
+    }
+
+    public function test_stored_report_names_the_analyzers_that_ran(): void
+    {
+        $this->fakeSite(self::ERRORS);
+
+        $this->check(['url' => 'http://example.com/page', '--save' => true]);
+        $this->check(['url' => 'http://example.com/page', '--save' => true, '--only' => 'headings,images']);
+
+        [$full, $partial] = BfsgReport::query()->orderBy('id')->get()->all();
+        $this->assertSame(collect(app(Bfsg::class)->keys())->sort()->values()->all(), $full->metadata['analyzers']);
+        $this->assertSame(['headings', 'images'], $partial->metadata['analyzers']);
+    }
+
     public function test_save_without_tables_exits_2_with_the_migrate_hint(): void
     {
         $this->fakeSite();
