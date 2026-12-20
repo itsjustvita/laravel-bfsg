@@ -74,7 +74,7 @@ final class HtmlDocument
     /** @var array<int, array{0: DOMElement, 1: DOMElement}>|null named element object id => [the element, the ui-label or ui-legend that names it]; both are kept, so no object id can be reused while the entry lives */
     private ?array $fluxNames = null;
 
-    /** @var array<int, array{0: DOMElement, 1: DOMElement, 2: int, 3: int}> one-time-code input object id => [the input, its ui-otp, its position, the number of inputs]; built together with the label lookup (buildFlux()), the label text is made on request */
+    /** @var array<int, array{0: DOMElement, 1: string, 2: int, 3: int}> one-time-code input object id => [the input, the bounded label template of its ui-otp (one string shared by all its inputs), its position, the number of inputs]; built together with the label lookup (buildFlux()), the label text is made on request */
     private array $fluxAriaLabels = [];
 
     private function __construct(
@@ -353,9 +353,8 @@ final class HtmlDocument
             return null;
         }
 
-        // Built on request and from a bounded template: one long template times thousands of inputs must not be kept.
-        [, $owner, $position, $total] = $entry;
-        $template = mb_substr($owner->getAttribute('data-flux-input-aria-label'), 0, self::MAX_FLUX_LABEL_TEMPLATE);
+        // Built on request from the bounded template its ui-otp shares with every input (read once in fluxOtp()).
+        [, $template, $position, $total] = $entry;
         $label = self::replaceFirst($template !== '' ? $template : 'Character {current} of {total}', '{current}', (string) $position);
 
         return self::replaceFirst($label, '{total}', (string) $total);
@@ -504,9 +503,13 @@ final class HtmlDocument
             }
         }
 
+        $templates = [];
+
         foreach ($inputs as [$input, $number, $key]) {
             [$owner, $before, $after] = $otps[$key];
-            $this->fluxAriaLabels[spl_object_id($input)] = [$input, $owner, $number - $before, $after - $before];
+            // One bounded copy per ui-otp: reading the attribute per input would cost inputs × template length.
+            $templates[$key] ??= mb_substr($owner->getAttribute('data-flux-input-aria-label'), 0, self::MAX_FLUX_LABEL_TEMPLATE, 'UTF-8');
+            $this->fluxAriaLabels[spl_object_id($input)] = [$input, $templates[$key], $number - $before, $after - $before];
         }
     }
 

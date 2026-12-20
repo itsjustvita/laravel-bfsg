@@ -110,6 +110,8 @@ class BindingsPerformanceTest extends TestCase
             // Each field holds the next one before its own input: a walk that entered the nested fields would cost O(fields × depth).
             '200 nested fields' => [str_repeat('<ui-field><ui-label>Level</ui-label>'.str_repeat('<span></span>', 100), 200).str_repeat('<input type="text"></ui-field>', 200), 1.0],
             '5 000 OTP inputs' => ['<ui-field><ui-label>Code</ui-label><ui-otp>'.str_repeat('<input data-flux-otp-input>', 5000).'</ui-otp></ui-field>', 1.0],
+            // The template is read once per ui-otp: reading it for every input would cost inputs × template length.
+            '5 000 OTP inputs with a 150 KB label template' => ['<ui-otp data-flux-input-aria-label="'.str_repeat('a', 150000).' {current}">'.str_repeat('<input data-flux-otp-input>', 5000).'</ui-otp>', 0.1],
             // Sibling legends share their ancestors: one walk per legend up to the fieldset would cost O(legends × depth).
             '10 000 legends at depth 248' => ['<fieldset>'.str_repeat('<div>', 243).str_repeat('<ui-legend>Shipping</ui-legend>', 10000).$radios.str_repeat('</div>', 243).'</fieldset>', 0.2],
         ];
