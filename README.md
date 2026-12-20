@@ -30,13 +30,14 @@ Upgrading from 2.x? Read [UPGRADE.md](UPGRADE.md).
 - [Blade component](#blade-component)
 - [Configuration reference](#configuration-reference)
 - [Analyzers](#analyzers)
+- [Alpine, Vue, Livewire and Flux](#alpine-vue-livewire-and-flux)
 - [Limitations](#limitations)
 - [Development](#development)
 
 ## Requirements
 
-- PHP 8.2–8.5 with the `dom`, `libxml` and `mbstring` extensions
-- Laravel 12 or 13
+- PHP 8.2–8.6 with the `dom`, `libxml` and `mbstring` extensions
+- Laravel 12 or 13 (PHP 8.6 needs Laravel 13: Laravel 12 supports PHP up to 8.5)
 - Optional: `laravel/mcp` (`^0.6.4 || ^1.0`) for the MCP server
 - Optional: `barryvdh/laravel-dompdf` (`^3.0`) for PDF reports
 - Optional: Node.js with Playwright for `bfsg:check --browser`
@@ -169,7 +170,7 @@ Browser (see [Browser mode](#browser-mode-for-single-page-apps)):
 | `--timeout=` | `30000` | One deadline in milliseconds for launch, navigation and `--wait-for` |
 | `--wait-for=` | `body` | CSS selector to wait for before the DOM is taken |
 
-Options that would be silently ignored in a combination are an error (exit 2) instead: browser options without `--browser`, `--browser` with any login option, `--insecure`, `--allow-login-page` or `--login-url`, `--as` with a remote authentication option, `--guard` without `--as`, `--email`/`--password`/`--username-field`/`--password-field` without `--auth` or `--sanctum`, `--json-auth` without `--auth`, `--api-key-header` without `--api-key`, and `--sanctum` with a login URL on another origin than the checked page (Sanctum logs in on the checked site).
+Options that would be silently ignored in a combination are an error (exit 2) instead: browser options without `--browser`, `--browser` with any login option, `--insecure`, `--allow-login-page` or `--login-url`, `--as` with a remote authentication option, `--guard` without `--as`, `--email`/`--password`/`--username-field`/`--password-field` without `--auth` or `--sanctum`, `--json-auth` without `--auth`, `--api-key-header` without `--api-key`, and `--sanctum` with a login URL on another origin than the checked page (Sanctum logs in on the checked site). `--min-score`, `--as` and `--output` given without a value exit 2 as well (this includes `'--min-score' => null` passed to `Artisan::call()`); they used to be ignored.
 
 ### Examples
 
@@ -262,6 +263,8 @@ php artisan bfsg:history --cleanup --days=90               # delete reports olde
 php artisan bfsg:history --cleanup --days=90 --url=/pricing   # only the reports of that URL
 ```
 
+Reports record the analyzers that ran (`metadata.analyzers`). In the `--trend` table a run with `--only` or `--except` is marked in an `Analyzers` column, and the trend line compares only runs with the same analyzers as the latest run and names the set (`Trend (headings): …`) when it is not the full one. Reports stored before 3.2 count as full runs.
+
 `--limit` and `--days` must be positive integers of at most 6 digits (`--cleanup --days=abc` deletes nothing). Exit codes: `0` success, `2` operational error (invalid option, unknown option, stray argument, missing `--url` with `--trend`, `--cleanup` with `--trend`, tables not migrated, database error).
 
 | Option | Default | Description |
@@ -341,7 +344,7 @@ warning 2.4.4 links.non_descriptive: Link text "click here" does not describe th
 2 findings, accessible: no
 ```
 
-`Bfsg::analyze(string $html, array $options = [])` returns an `AnalysisResult`. Options: `url`, `locale`, `fragment` (`null` detects: input without `<html>` is a fragment, and document-level checks such as the page title are skipped), `ignoredSelectors` (default `bfsg.ignored_selectors`).
+`Bfsg::analyze(string $html, array $options = [])` returns an `AnalysisResult`. Options: `url`, `locale`, `fragment` (`null` detects: input without `<html>` is a fragment, and document-level checks such as the page title are skipped), `ignoredSelectors` (default `bfsg.ignored_selectors`), `rendered` (default `false`: pass `true` when the HTML is the DOM of a browser after the page's scripts ran, as `bfsg:check --browser` does; bound attributes and Flux labels are then not taken into account, see [Alpine, Vue, Livewire and Flux](#alpine-vue-livewire-and-flux)). `HtmlDocument::fromHtml()` takes the same `rendered` option and `isRendered()` returns it.
 
 `AnalysisResult`: `all()`, `byAnalyzer()`, `forAnalyzer('images')`, `count()`, `countBySeverity()` (`['error' => …, 'warning' => …, 'notice' => …]`), `hasErrors()`, `isAccessible()` (no errors and no warnings; notices do not count), `analyzersRun()`, `url()`, `locale()`, `toArray()`, and `json_encode()` support.
 
@@ -417,7 +420,7 @@ use ItsJustVita\LaravelBfsg\Facades\Bfsg;
 Bfsg::register('marquee', MarqueeAnalyzer::class);
 ```
 
-From then on it runs everywhere: `bfsg:check` (also `--only=marquee`), the middleware, the MCP tools and `Bfsg::analyze()`. `BaseAnalyzer` provides `query()`, `queryVisible()` (skips hidden elements), `isHidden()`, `name()` (accessible name), `text()`, `ownText()` and `isFragment()`; `report()` derives element, selector and snippet from the element. A class that implements `ItsJustVita\LaravelBfsg\Contracts\Analyzer` (`key()`, `analyze(HtmlDocument $document): array`) works too.
+From then on it runs everywhere: `bfsg:check` (also `--only=marquee`), the middleware, the MCP tools and `Bfsg::analyze()`. `BaseAnalyzer` provides `query()`, `queryVisible()` (skips hidden elements), `isHidden()`, `name()` (accessible name), `text()`, `ownText()` and `isFragment()`. Five protected helpers handle bound attributes and text (below): `nameMissing()`, `authoredNameMissing()`, `attributeMissing()`, `valueIsBound()` and `hasBoundContent()`; do not declare methods of those names in a subclass. `Element::binds()`, `Element::hasBoundContent()`, `Element::declares()`, `AccessibleName::isDynamic()` and `Text::hasCjk()` are available too; `report()` derives element, selector and snippet from the element. A class that implements `ItsJustVita\LaravelBfsg\Contracts\Analyzer` (`key()`, `analyze(HtmlDocument $document): array`) works too.
 
 Messages are translation keys (`bfsg::violations.marquee.moving_content.message` and `.suggestion`). Add them next to the package's own in `lang/vendor/bfsg/en/violations.php` (and `de`, …), otherwise the raw key is shown:
 
@@ -637,9 +640,28 @@ All settings live in `config/bfsg.php` (`php artisan vendor:publish --tag=bfsg-c
 
 Severity policy: **error** is a definite AA failure detectable in the markup, **warning** a likely failure that needs a manual check (and contrast results that are approximate), **notice** a best practice, an AAA criterion or something that cannot be verified statically. Every finding points at one element, or at the document.
 
+## Alpine, Vue, Livewire and Flux
+
+Server HTML (plain `bfsg:check`, the middleware, `Bfsg::analyze()`, the MCP tools) still holds the bindings, not their values. So that a page is not reported for what a script supplies, the analysis treats these as present with an unknown value:
+
+- **Bound attributes**: `:aria-label`, `x-bind:id`, `v-bind:alt` (also with modifiers such as `:aria-label.attr`), and the argument-less spread `x-bind` / `v-bind`, which may set any attribute.
+- **Bound content**: `x-text`, `x-html`, `v-text`, `v-html`, `wire:text`, and a `<template>` with `x-if`, `x-for`, `v-if` or `v-for` that renders into the element.
+
+Checks for a MISSING name, attribute or content (control labels, button names, image alternatives, link names, empty headings, required ARIA states, iframe titles, dialog names, empty lists, and the like) do not report an error where a binding could supply it. Static values are judged as before, and wording checks (generic link text, short headings) run on static text only. Flux's `<ui-label>` names the first control of its `<ui-field>` and `<ui-legend>` names its `<fieldset>`, as Flux's script does in the browser.
+
+`bfsg:check --browser` analyses the rendered DOM, where the bindings have been evaluated and Flux has run, so none of this applies there. When you analyse a rendered DOM yourself, pass `'rendered' => true` to `Bfsg::analyze()`.
+
+Known gaps in server HTML:
+
+- A binding that evaluates to nothing at runtime (an empty `:aria-label`) is not seen. Use `--browser` for the rendered result.
+- Bound `:class` and `:style` are not evaluated for contrast, and visibility set with `x-show`, `x-cloak` or `:hidden` is not known.
+- `@click`, `x-on:` and `wire:click` handlers on non-interactive elements are not checked.
+- One `<label>` that binds `for` and could name something exempts every control with a bound `id` in the same Alpine scope (the nearest `x-data` or `x-id`), and a label inside `<template x-if>` counts.
+- `:href`, `:role` and `:tabindex` are not evaluated.
+
 ## Limitations
 
-- The analysis works on HTML and CSS, not on a rendered page: layout, JavaScript behaviour, focus order at runtime and screen-reader output are not tested. `--browser` adds the JavaScript-built DOM, not interaction.
+- The analysis works on HTML and CSS, not on a rendered page: layout, JavaScript behaviour, focus order at runtime and screen-reader output are not tested. `--browser` adds the JavaScript-built DOM, not interaction. In server HTML, attributes and text that Alpine, Vue or Livewire bind count as present with an unknown value, so a binding that evaluates to nothing is not seen; see [Alpine, Vue, Livewire and Flux](#alpine-vue-livewire-and-flux).
 - The accessible-name computation covers the common cases (`aria-labelledby`, `aria-label`, native labels, alt texts, subtree text, `title`); it is not a complete implementation of the W3C algorithm.
 - Contrast is measured from inline styles, `<style>` elements and inlined same-origin stylesheets with a documented CSS subset (no `:hover`, `:nth-child`, pseudo-elements). An uncertain measurement is never an error when the uncertainty could change the verdict, and an unknown background is never silent:
   - **Unknown colour** (a background image or gradient, an image or video positioned behind the text, a colour function or custom property that cannot be resolved): a failing estimate is a warning tagged `approximate`; a passing one is the notice `contrast.unverifiable`, which asks you to check that text with a browser-based tool.
@@ -665,7 +687,7 @@ composer fix     # Pint
 
 ## Roadmap
 
-Planned for the next releases: an ignore mechanism for known findings, diff reports between two runs, SARIF output for code scanning, axe-core in browser mode, Livewire and Filament integration, and a GitHub Action.
+Planned for the next releases: an ignore mechanism for known findings, diff reports between two runs, SARIF output for code scanning, axe-core in browser mode, Filament integration, and a GitHub Action. Livewire and Flux are covered as far as server HTML goes (see [Alpine, Vue, Livewire and Flux](#alpine-vue-livewire-and-flux)); Filament remains open.
 
 ## BFSG
 

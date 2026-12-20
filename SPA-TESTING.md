@@ -92,9 +92,11 @@ try {
     return;
 }
 
-$result = Bfsg::analyze($html, ['url' => $url, 'fragment' => false]);
+$result = Bfsg::analyze($html, ['url' => $url, 'fragment' => false, 'rendered' => true]);
 $warnings = $browser->warnings();   // stylesheets that were not inlined
 ```
+
+`'rendered' => true` tells the analysis that the HTML is a browser's DOM: attributes that Alpine or Vue bind (`:aria-label`) and Flux labels are then judged as they stand, instead of being assumed to be filled in by a script, as they are in server HTML. `bfsg:check --browser` sets it for you.
 
 `render()` options: `engine`, `headless`, `timeout` (milliseconds), `waitFor`, `ignoredSelectors` (default `bfsg.ignored_selectors`), `inlineStylesheets` (default `bfsg.fetch.inline_stylesheets`), `maxStylesheets`, `maxStylesheetBytes`.
 

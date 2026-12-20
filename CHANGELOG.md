@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-20
+
+A minor release: pages built with Alpine, Vue, Livewire and Flux no longer collect false "missing name" errors in server HTML, PHP 8.6 is supported with Laravel 13, and a set of smaller false positives, wrong results and slow paths on hostile pages is fixed. Nothing is removed or renamed in the PHP API, config keys, env vars, command options, MCP tool names, violation keys or the JSON report shape. Findings and scores change only where listed below; scores on Alpine, Vue, Livewire and Flux pages can rise. See [UPGRADE.md](UPGRADE.md).
+
+### Added
+- PHP 8.6 is tested and supported with Laravel 13. Laravel 12 supports PHP up to 8.5 (its own code raises PHP 8.6 deprecations), so PHP 8.6 with Laravel 12 is not supported. The package's own test suite also runs on PHPUnit 13.
+- Alpine, Vue and Livewire bindings in server HTML (plain `bfsg:check`, the middleware, `Bfsg::analyze()`, the MCP tools): an attribute that a script binds (`:aria-label`, `x-bind:id`, `v-bind:alt`, or a spread `x-bind` / `v-bind`) counts as present with an unknown value, and text that a script fills (`x-text`, `x-html`, `v-text`, `v-html`, `wire:text`, or a `<template>` with `x-if`, `x-for`, `v-if` or `v-for`) counts as non-empty. Checks for a missing name, attribute or content no longer report an error there: `forms.control_missing_label`, `forms.button_missing_name`, `forms.radio_group_missing_legend`, `images.missing_alt`, `images.area_missing_alt`, `images.svg_missing_name`, `links.missing_name`, `headings.empty_heading`, `aria.missing_required_state`, `media.iframe_missing_title`, `keyboard.dialog_missing_name`, `page_title.empty_title`, `tables.missing_caption`, `semantic.empty_list` and a few more. A list with a framework attribute (`x-`, `wire:`, `v-` or `:`) or a `<template>` child is treated as dynamic and not reported as empty. Static values are judged as before, and wording checks (generic link text, short headings) keep running on static text. `bfsg:check --browser` checks the rendered DOM, where bindings do not count.
+- Flux in server HTML: a `<ui-label>` names the first control of its `<ui-field>` and a `<ui-legend>` names its `<fieldset>`, as Flux's script does in the browser. The forms of the Livewire starter kit no longer report `forms.control_missing_label`; required Flux inputs now reach the required-marker notice (`forms.required_not_indicated`), like any labelled field.
+- `Bfsg::analyze($html, ['rendered' => true])` and `HtmlDocument::fromHtml($html, ['rendered' => true])`, with `HtmlDocument::isRendered()`, for code that analyses a browser-rendered DOM itself (see the programmatic recipe in [SPA-TESTING.md](SPA-TESTING.md)). `bfsg:check --browser` sets it for you.
+- `bfsg:history`: stored reports record which analyzers ran (`metadata.analyzers`). In the `--trend` table a partial run (`--only` or `--except`) is marked, and the trend compares only runs with the same analyzers and names the set when it is not the full one. Reports stored before 3.2 count as full runs.
+- Custom analyzers: `BaseAnalyzer` has the protected helpers `nameMissing()`, `authoredNameMissing()`, `attributeMissing()`, `valueIsBound()` and `hasBoundContent()`; `Element::binds()`, `Element::hasBoundContent()`, `Element::declares()`, `AccessibleName::isDynamic()` and `Text::hasCjk()` are public.
+
+### Fixed
+- `links.new_window_unannounced`: German hints ("öffnet sich in neuem Fenster", "neuen Tab", "neuer Reiter") are recognised, as whole words only. "Unser neuer Tabakladen" is no longer taken as a hint.
+- Link texts, headings and page titles in Chinese, Japanese or Korean are no longer reported as too short.
+- `lang` values with extension or private-use subtags (`de-DE-u-co-phonebk`, `en-x-pirate`) are valid.
+- Contrast: text that consists only of invisible format characters is not measured.
+- `bfsg:check`: an HTML page answered for a stylesheet URL (a soft 404) is no longer inlined as CSS. It gives a fetch warning and counts as a missing stylesheet, so contrast results are approximate (`contrast.stylesheets_missing`). Stylesheet requests send a CSS `Accept` header, and the last named `Content-Type` entry decides.
+- Form login: an unquoted `_token` field (minified HTML) is read; a `_token` inside a comment, script, style or textarea is not.
+- Clearer fetch messages: an invalid `app.url` is named as the cause for paths, `--as` speaks of the origin (scheme, host and port), and only DNS, connection and TLS failures get their specific hints.
+- Hostile pages (which matters for the MCP tools and the middleware) are analysed in linear time: many findings among the children of one element (20 000 siblings: about 10 s before, 0.6 s now), deeply nested unnamed elements and labels, and pages with thousands of unclosed tags in the stylesheet inliner.
+- The package no longer calls `spl_object_hash()`, which PHP 8.6 deprecates.
+
+### Changed
+- `bfsg:check`: `--min-score`, `--as` and `--output` given without a value exit 2; before, they were silently ignored. This includes `'--min-score' => null` passed to `Artisan::call()`.
+- Development: the code-style check uses Pint 1.33 (the pinned 1.32.1 was blocked by a security advisory).
+
 ## [3.1.2] - 2026-11-18
 
 A patch release for 3.1.1: a set of false positives disappears, a few wrong results are corrected, and invalid `bfsg:history` invocations exit with the same code as `bfsg:check`. There are no breaking changes to the PHP API, config keys, env vars, MCP tool names, violation keys or the JSON report shape; findings and scores change only where listed below. See [UPGRADE.md](UPGRADE.md).
@@ -550,7 +577,8 @@ German TYPO3 sites. Analyzer output is now more consistent, less noisy, and Germ
 - Umfassende Testsuite
 - MIT-Lizenz
 
-[Unreleased]: https://github.com/itsjustvita/laravel-bfsg/compare/v3.1.2...HEAD
+[Unreleased]: https://github.com/itsjustvita/laravel-bfsg/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/itsjustvita/laravel-bfsg/compare/v3.1.2...v3.2.0
 [3.1.2]: https://github.com/itsjustvita/laravel-bfsg/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/itsjustvita/laravel-bfsg/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/itsjustvita/laravel-bfsg/compare/v3.0.0...v3.1.0

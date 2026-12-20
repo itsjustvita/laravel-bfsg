@@ -1,5 +1,23 @@
 # Upgrading
 
+## From 3.1.2 to 3.2.0
+
+3.2.0 has no breaking changes to config keys, env vars, MCP tool names, violation keys or the JSON report shape. Requirements: PHP 8.2 to 8.6 (PHP 8.6 needs Laravel 13; Laravel 12 supports PHP up to 8.5), Laravel 12 or 13.
+
+1. `composer require itsjustvita/laravel-bfsg:^3.2.0`. No migration is needed.
+2. Re-run your accessibility checks. For most applications nothing in your code or config has to change.
+
+What could matter:
+
+- **Fewer errors on Alpine, Vue, Livewire and Flux pages in server HTML.** In plain `bfsg:check`, the middleware, `Bfsg::analyze()` and the MCP tools, an attribute or text that a script binds (`:aria-label`, `x-bind:id`, `v-bind:alt`, `x-text`, `v-html`, `wire:text`, `<template x-for>` and the like) now counts as present, and a Flux `ui-label` or `ui-legend` names its control or fieldset. Findings such as `forms.control_missing_label`, `images.missing_alt` and `links.missing_name` disappear for such elements, and scores rise. Check CI thresholds that sit right at the line. Use `bfsg:check --browser` for the rendered truth.
+- **A binding that evaluates to nothing is not seen in server HTML.** A `:aria-label` that is empty at runtime passes the static check. `--browser` finds it.
+- **Programmatic browser analysis needs `'rendered' => true`.** If your code renders a page with `BrowserAnalyzer` and passes the HTML to `Bfsg::analyze()`, add the option (`Bfsg::analyze($html, ['url' => $url, 'fragment' => false, 'rendered' => true])`); without it the bindings still left in that DOM count as present. `bfsg:check --browser` does this for you.
+- **`--min-score`, `--as` and `--output` need a value.** Given without one (also `'--min-score' => null` in `Artisan::call()`, or an unset shell variable), they exit 2; before, they were silently ignored and a gate could be switched off by accident.
+- **`bfsg:history` marks partial runs.** Reports stored from 3.2 on record the analyzers that ran (`metadata.analyzers`). Runs with `--only` or `--except` are marked in the `--trend` table, and the trend compares only runs with the same analyzers. Reports stored before 3.2 count as full runs. A test that compares the exact stored `metadata` array needs the new `analyzers` key.
+- **Custom analyzers.** `BaseAnalyzer` gained the protected methods `nameMissing()`, `authoredNameMissing()`, `attributeMissing()`, `valueIsBound()` and `hasBoundContent()`. A subclass that declares a method of the same name must rename it. `InProcessFetcher::get()` gained an optional fourth parameter (`$accept`); a subclass that overrides `get()` must add it.
+- **HTML answered for a stylesheet URL.** A page that a server answers instead of a stylesheet (a soft 404) used to be inlined as CSS. It is now a fetch warning and counts as a missing stylesheet, so contrast results on such pages are approximate and carry the notice `contrast.stylesheets_missing`.
+- **Other findings that change.** German new-window hints ("öffnet sich in neuem Fenster") are recognised, short Chinese, Japanese and Korean link texts, headings and titles are not reported as too short, and `lang` values with extension subtags are valid.
+
 ## From 3.1.1 to 3.1.2
 
 3.1.2 has no breaking changes to the PHP API, config keys, env vars, MCP tool names, violation keys or the JSON report shape. Requirements are unchanged.
