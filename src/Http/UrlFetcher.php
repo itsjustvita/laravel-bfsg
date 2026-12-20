@@ -9,6 +9,7 @@ use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\Utils as GuzzleUtils;
 use Illuminate\Http\Client\ConnectionException;
+use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use Psr\Http\Message\UriInterface;
 use Throwable;
 
@@ -31,6 +32,9 @@ use Throwable;
 class UrlFetcher
 {
     public const MAX_REDIRECTS = 5;
+
+    /** `Accept` of stylesheet requests (page requests ask for HTML). */
+    private const STYLESHEET_ACCEPT = 'text/css,*/*;q=0.1';
 
     /** Largest page body analyzed (bytes); remote transfers are aborted beyond it. Stylesheets use `bfsg.fetch.max_stylesheet_bytes`. */
     public const MAX_PAGE_BYTES = 5 * 1024 * 1024;
@@ -121,12 +125,32 @@ class UrlFetcher
     public function absolute(string $url): string
     {
         $url = trim($url);
+        $path = $url === '' || (str_starts_with($url, '/') && ! str_starts_with($url, '//'));
 
-        if ($url === '' || (str_starts_with($url, '/') && ! str_starts_with($url, '//'))) {
+        // A path, and an address without a scheme, are read against app.url: when that is not usable it is the cause, not $url
+        if ($path || preg_match('~^(?:[a-z][a-z0-9+.\-]*:|//)~i', $url) !== 1) {
+            $this->assertAppUrl($url);
+        }
+
+        if ($path) {
             $url = rtrim((string) config('app.url'), '/').'/'.ltrim($url, '/');
         }
 
         return $this->validated($url);
+    }
+
+    /** @throws FetchFailed when `app.url` is not a well-formed absolute http(s) URL; $requested is what was asked for */
+    private function assertAppUrl(string $requested): void
+    {
+        $appUrl = trim((string) config('app.url'));
+
+        try {
+            $this->validated($appUrl);
+        } catch (FetchFailed) {
+            $shown = Sanitizer::truncate(Sanitizer::terminal(self::redact($appUrl)), 200);
+
+            throw FetchFailed::error($requested === '' ? '/' : $requested, 'app.url ('.($shown === '' ? 'empty' : $shown).') is not an absolute http(s) URL, so a path or an address without a scheme cannot be resolved. Set APP_URL (config app.url) to one, for example https://myapp.test.');
+        }
     }
 
     /** $url without the user information of its authority (`https://user:pass@host/` becomes `https://host/`). */
@@ -424,18 +448,19 @@ class UrlFetcher
      * @param  list<string>  $pin  CURLOPT_RESOLVE entries for a remote request
      * @return array{status: int, location: ?string, contentType: string, body: string, warnings: list<string>}
      */
-    private function request(string $url, AuthenticatedHttpClient $client, FetchOptions $options, bool $viaKernel, int $maxBytes, array $pin = []): array
+    private function request(string $url, AuthenticatedHttpClient $client, FetchOptions $options, bool $viaKernel, int $maxBytes, array $pin = [], string $accept = 'text/html,application/xhtml+xml'): array
     {
         try {
             if ($viaKernel) {
                 return $this->inProcess->get($url, $options->actingAs, $options->guard);
             }
 
-            $response = $client->get($url, ['Accept' => 'text/html,application/xhtml+xml'], $maxBytes, $pin === [] ? [] : ['curl' => [CURLOPT_RESOLVE => $pin]]);
+            $response = $client->get($url, ['Accept' => $accept], $maxBytes, $pin === [] ? [] : ['curl' => [CURLOPT_RESOLVE => $pin]]);
         } catch (FetchFailed|ResponseTooLarge $e) {
             throw $e;
         } catch (ConnectionException $e) {
-            throw FetchFailed::connection($url, $e->getMessage());
+            // Only a failed lookup (6), connect (7) or TLS handshake (35) is a connection problem; a timeout, a truncated body or a decoding error is not
+            throw in_array(self::curlErrorNumber($e), [6, 7, 35], true) ? FetchFailed::connection($url, $e->getMessage()) : FetchFailed::error($url, $e->getMessage());
         } catch (Throwable $e) {
             throw FetchFailed::error($url, $e->getMessage());
         }
@@ -447,6 +472,12 @@ class UrlFetcher
             'body' => $response->body(),
             'warnings' => [],
         ];
+    }
+
+    /** The libcurl error number of a failed request, read from "cURL error N:" in the message (Guzzle 7 and 8 word it alike). */
+    private static function curlErrorNumber(ConnectionException $e): ?int
+    {
+        return preg_match('/^cURL error (\d+)\b/', $e->getMessage(), $match) === 1 ? (int) $match[1] : null;
     }
 
     /**
@@ -476,9 +507,29 @@ class UrlFetcher
             }
         }
 
-        $response = $this->request($url, $client, $options, $viaKernel, $maxBytes, $pin);
+        $response = $this->request($url, $client, $options, $viaKernel, $maxBytes, $pin, self::STYLESHEET_ACCEPT);
 
-        return $response['status'] >= 200 && $response['status'] < 300 ? $response['body'] : null;
+        if ($response['status'] < 200 || $response['status'] >= 300) {
+            return null;
+        }
+
+        // An error page answered with 200 is not a stylesheet: its <style> elements and text must not become rules
+        if (self::isHtmlType($response['contentType'])) {
+            throw new NotAStylesheet(self::mediaType($response['contentType']));
+        }
+
+        return $response['body'];
+    }
+
+    /** The media type of a Content-Type value: the part before `;`, trimmed, lower case. */
+    private static function mediaType(string $contentType): string
+    {
+        return strtolower(trim(explode(';', $contentType)[0]));
+    }
+
+    private static function isHtmlType(string $contentType): bool
+    {
+        return in_array(self::mediaType($contentType), ['text/html', 'application/xhtml+xml'], true);
     }
 
     /** @param  list<string>|null  $allowedHosts */
@@ -512,9 +563,7 @@ class UrlFetcher
 
     private function isHtml(string $contentType): bool
     {
-        $type = strtolower(trim(explode(';', $contentType)[0]));
-
-        return $type === '' || $type === 'text/html' || $type === 'application/xhtml+xml';
+        return self::mediaType($contentType) === '' || self::isHtmlType($contentType);
     }
 
     private function isLoginPage(string $url, FetchOptions $options): bool

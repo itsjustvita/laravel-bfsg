@@ -18,6 +18,7 @@ use ItsJustVita\LaravelBfsg\Http\FetchedPage;
 use ItsJustVita\LaravelBfsg\Http\FetchFailed;
 use ItsJustVita\LaravelBfsg\Http\FetchOptions;
 use ItsJustVita\LaravelBfsg\Http\InProcessFetcher;
+use ItsJustVita\LaravelBfsg\Http\StylesheetInliner;
 use ItsJustVita\LaravelBfsg\Http\UrlFetcher;
 use ItsJustVita\LaravelBfsg\Severity;
 use ItsJustVita\LaravelBfsg\Tests\Support\PerformanceBudget;
@@ -513,6 +514,243 @@ class UrlFetcherTest extends TestCase
         $page = $this->fetcher()->fetch('https://example.com/page');
 
         $this->assertStringContainsString('<style data-bfsg-inlined="/a.css">p{}</style><script>var x = 1; <link rel="stylesheet" href="/b.css">', $page->html);
+    }
+
+    /** @return array<string, array{0: array<string, string>}> */
+    public static function nonHtmlStylesheetAnswers(): array
+    {
+        return [
+            'text/css with a charset' => [['Content-Type' => 'text/css; charset=utf-8']],
+            'text/css upper case' => [['Content-Type' => 'TEXT/CSS']],
+            'text/plain' => [['Content-Type' => 'text/plain']],
+            'octet-stream' => [['Content-Type' => 'application/octet-stream']],
+            'no content type' => [[]],
+        ];
+    }
+
+    /** @param  array<string, string>  $headers */
+    #[DataProvider('nonHtmlStylesheetAnswers')]
+    public function test_a_stylesheet_answered_with_any_other_type_is_inlined(array $headers): void
+    {
+        Http::fake([
+            'https://example.com/page' => Http::response('<html><head><link rel="stylesheet" href="/a.css"></head><body></body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://example.com/a.css' => Http::response('p { color: #333 }', 200, $headers),
+        ]);
+
+        $page = $this->fetcher()->fetch('https://example.com/page');
+
+        $this->assertStringContainsString('<style data-bfsg-inlined="/a.css">p { color: #333 }</style>', $page->html);
+        $this->assertSame([], $page->warnings);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function htmlStylesheetAnswers(): array
+    {
+        return [
+            'text/html' => ['text/html'],
+            'text/html with a charset' => ['text/html; charset=UTF-8'],
+            'upper case and blanks' => ['  Text/HTML ;charset=utf-8'],
+            'xhtml' => ['application/xhtml+xml'],
+            'xhtml with a charset' => ['Application/XHTML+XML; charset=utf-8'],
+        ];
+    }
+
+    #[DataProvider('htmlStylesheetAnswers')]
+    public function test_a_stylesheet_answered_with_an_html_page_is_not_inlined(string $contentType): void
+    {
+        Http::fake([
+            'https://example.com/page' => Http::response('<html><head><link rel="stylesheet" href="/a.css"></head><body><p>x</p></body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://example.com/a.css' => Http::response('<html><head><style>body{color:#fff}</style></head><body>Not found</body></html>', 200, ['Content-Type' => $contentType]),
+        ]);
+
+        $page = $this->fetcher()->fetch('https://example.com/page');
+
+        $this->assertStringContainsString('<link rel="stylesheet" href="/a.css">', $page->html);
+        $this->assertStringNotContainsString('data-bfsg-inlined', $page->html);
+        $this->assertStringNotContainsString('color:#fff', $page->html);
+        $this->assertCount(1, $page->warnings);
+        $this->assertStringStartsWith('Stylesheet /a.css could not be loaded:', $page->warnings[0]);
+        $this->assertStringContainsString(strtolower(trim(explode(';', $contentType)[0])), strtolower($page->warnings[0]));
+        $this->assertSame([['contrast.stylesheets_missing', Severity::Notice, ['count' => 1]]], self::contrast($page->html));
+    }
+
+    public function test_an_html_answer_to_an_imported_stylesheet_is_not_inlined(): void
+    {
+        Http::fake([
+            'https://example.com/page' => Http::response(self::contrastPage('<link rel="stylesheet" href="/css/app.css">'), 200, ['Content-Type' => 'text/html']),
+            'https://example.com/css/app.css' => Http::response('@import "gone.css"; .t{color:#111}', 200, ['Content-Type' => 'text/css']),
+            'https://example.com/css/gone.css' => Http::response('<html><style>.t{color:#eee}</style></html>', 200, ['Content-Type' => 'text/html']),
+        ]);
+
+        $page = $this->fetcher()->fetch('https://example.com/page');
+
+        $this->assertStringNotContainsString('#eee', $page->html);
+        $this->assertStringContainsString('@import url("gone.css");', $page->html);
+        $this->assertStringContainsString('could not be loaded', implode("\n", $page->warnings));
+    }
+
+    public function test_stylesheet_requests_ask_for_css_and_page_requests_keep_their_accept_header(): void
+    {
+        Http::fake([
+            'https://example.com/page' => Http::response('<html><head><link rel="stylesheet" href="/a.css"></head><body></body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://example.com/a.css' => Http::response('p{}', 200, ['Content-Type' => 'text/css']),
+        ]);
+
+        $this->fetcher()->fetch('https://example.com/page');
+
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://example.com/a.css' && $request->header('Accept') === ['text/css,*/*;q=0.1']);
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://example.com/page' && $request->header('Accept') === ['text/html,application/xhtml+xml']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_imported_stylesheet_requests_ask_for_css_too(): void
+    {
+        Http::fake([
+            'https://example.com/page' => Http::response(self::contrastPage('<link rel="stylesheet" href="/css/app.css">'), 200, ['Content-Type' => 'text/html']),
+            'https://example.com/css/app.css' => Http::response('@import "b.css"; .t{color:#111}', 200),
+            'https://example.com/css/b.css' => Http::response('.u{color:#222}', 200),
+        ]);
+
+        $this->fetcher()->fetch('https://example.com/page');
+
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://example.com/css/b.css' && $request->header('Accept') === ['text/css,*/*;q=0.1']);
+    }
+
+    /** The result of inlining $html with a loader that answers every URL with `p{}`: a hash of HTML, loaded URLs and warnings. */
+    private static function inlinedDigest(string $html): string
+    {
+        $loaded = [];
+        [$out, $warnings] = (new StylesheetInliner)->inline($html, 'https://example.com/page', function (string $url) use (&$loaded): string {
+            $loaded[] = $url;
+
+            return 'p{}';
+        });
+
+        return md5(json_encode([$out, $loaded, $warnings], JSON_THROW_ON_ERROR)).':'.strlen($out);
+    }
+
+    // Control (before and after the linear tag scan): the output does not change for any input.
+    public function test_two_hundred_well_formed_links_are_inlined_as_before(): void
+    {
+        $html = '<html><head><base href="https://example.com/sub/">';
+
+        for ($i = 0; $i < 200; $i++) {
+            $html .= '<link rel="stylesheet" href="css/'.$i.'.css"><link rel="icon" href="/i'.$i.'.png">';
+        }
+
+        $this->assertSame('65ee248e09187f966960f0de38dc8642:15097', self::inlinedDigest($html.'</head><body></body></html>'));
+    }
+
+    public function test_a_page_of_well_formed_and_unclosed_tags_is_inlined_as_before(): void
+    {
+        $html = '<html><head><title>t <link rel="stylesheet" href="/title.css"></title>'
+            .'<link rel="stylesheet" href="/a.css"><!-- <link rel="stylesheet" href="/c.css"> -->'
+            .'<base href="https://example.com/b/"><link rel="stylesheet" href="b.css">'
+            .'<script>var s = "<link rel=stylesheet href=/s.css>";</script><style>p{}</style>'
+            .'<link rel="stylesheet" href="/quote.css" data-x="a>b"><link rel=stylesheet href=unquoted.css>'
+            .'<script src=x.js></script><textarea></textarea><template><link rel="stylesheet" href="/t.css"></template>'
+            .'<link rel="stylesheet" href="/d.css" <link rel="stylesheet" href="/e.css">'
+            .'<base <style <script <link <template <noscript <textarea <title <!-- unclosed'
+            .'</head><body><p>x</p><link rel="stylesheet" href="/last.css"> <link rel="stylesheet" href="/open.css" <base href="/z/" <link <script src="/q.js" <style media=screen <base';
+
+        $this->assertSame('16249e45295fa0135524b6e513408e5c:817', self::inlinedDigest($html));
+        $this->assertSame('8b5852ce9237696f5de5c3a463c4d9ba:818', self::inlinedDigest($html.'>'));
+        $this->assertSame('345f354da499c35341212699598aaefa:819', self::inlinedDigest($html.' "'));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function relativeUrlsWithAnInvalidAppUrl(): array
+    {
+        return [
+            'a path, app.url without a scheme' => ['myapp.test', '/contact'],
+            'a path, empty app.url' => ['', '/contact'],
+            'the root, app.url with another scheme' => ['ftp://myapp.test', ''],
+            'a scheme-less address' => ['myapp.test', 'myapp.test/contact'],
+        ];
+    }
+
+    #[DataProvider('relativeUrlsWithAnInvalidAppUrl')]
+    public function test_a_relative_url_with_an_invalid_app_url_names_app_url_as_the_cause(string $appUrl, string $url): void
+    {
+        config()->set('app.url', $appUrl);
+
+        $message = $this->failure($url)->getMessage();
+
+        $this->assertStringContainsString('app.url', $message);
+        $this->assertStringNotContainsString('(expected an http(s) URL or a path of this application)', $message);
+    }
+
+    public function test_a_scheme_less_address_with_a_valid_app_url_is_still_an_invalid_url(): void
+    {
+        config()->set('app.url', 'https://shop.test');
+
+        $message = $this->failure('myapp.test/contact')->getMessage();
+
+        $this->assertStringContainsString('Invalid URL: myapp.test/contact', $message);
+        $this->assertStringNotContainsString('app.url', $message);
+    }
+
+    public function test_an_absolute_url_does_not_depend_on_app_url(): void
+    {
+        config()->set('app.url', 'myapp.test');
+        Http::fake(['https://example.com/*' => Http::response(self::PAGE, 200)]);
+
+        $this->assertSame('https://example.com/p', $this->fetcher()->fetch('https://example.com/p')->finalUrl);
+        $this->assertStringContainsString('Invalid URL: ftp://example.com/', $this->failure('ftp://example.com/')->getMessage());
+    }
+
+    /** @return array<string, array{0: string, 1: bool}> */
+    public static function connectionFailures(): array
+    {
+        return [
+            'curl 6' => ['cURL error 6: Could not resolve host: nope.example', true],
+            'curl 7' => ['cURL error 7: Failed to connect to example.com port 443', true],
+            'curl 35' => ['cURL error 35: SSL connect error', true],
+            'curl 18' => ['cURL error 18: end of response with 4890 bytes missing', false],
+            'curl 28' => ['cURL error 28: Operation timed out after 30001 milliseconds', false],
+            'curl 61' => ['cURL error 61: Unrecognized content encoding type', false],
+            'curl 60' => ['cURL error 60: SSL certificate problem: self-signed certificate', false],
+            'no curl error' => ['Connection refused', false],
+        ];
+    }
+
+    #[DataProvider('connectionFailures')]
+    public function test_only_curl_errors_6_7_and_35_are_reported_as_a_failed_connection(string $detail, bool $isConnection): void
+    {
+        Http::fake(fn () => throw new ConnectionException($detail));
+
+        $message = $this->failure('https://example.com/page')->getMessage();
+
+        $this->assertStringContainsString($detail, $message);
+        $this->assertSame($isConnection ? "Could not connect to https://example.com/page: {$detail}" : "Fetching https://example.com/page failed: {$detail}", $message);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function unclosedTags(): array
+    {
+        return [
+            'link' => ['<link '],
+            'base' => ['<base '],
+            'style' => ['<style '],
+            'script' => ['<script '],
+            'template' => ['<template '],
+        ];
+    }
+
+    // 3.1.2 review: 20 000 unclosed tags took 270 ms and grew quadratically (a 5 MiB page: minutes).
+    #[Group('performance')]
+    #[DataProvider('unclosedTags')]
+    public function test_many_unclosed_tags_are_scanned_in_linear_time(string $tag): void
+    {
+        $html = '<html><head><link rel="stylesheet" href="/a.css"></head><body>'.str_repeat($tag, 20000);
+        $this->assertLessThan(200 * 1024, strlen($html));
+
+        $start = microtime(true);
+        [$out] = (new StylesheetInliner)->inline($html, 'https://example.com/page', fn () => 'p{}');
+        $elapsed = microtime(true) - $start;
+
+        $this->assertStringContainsString('<style data-bfsg-inlined="/a.css">p{}</style>', $out);
+        $this->assertLessThan(PerformanceBudget::seconds(0.05), $elapsed, sprintf('took %.3f s', $elapsed));
     }
 
     public function test_the_callers_session_store_and_logged_in_user_survive_an_in_process_fetch(): void

@@ -335,7 +335,7 @@ class BfsgCheckCommand extends Command
         }
 
         if (! $fetcher->isSameApp($url)) {
-            throw new InvalidArgumentException('--as only works for pages of this application (a path or the host of app.url).');
+            throw new InvalidArgumentException('--as only works for pages of this application (a path or the origin (scheme, host and port) of app.url).');
         }
 
         $guard = Auth::guard($this->option('guard'));

@@ -39,6 +39,9 @@ final class StylesheetInliner
     /** Whether the page's first `<base href>` was seen (only that one counts, whatever it holds). */
     private bool $baseSeen = false;
 
+    /** Offset of the last `>` of the page being inlined, -1 when it has none: a tag that starts after it can never be closed. */
+    private int $lastGt = -1;
+
     /** @var array<string, true> hosts of web-font stylesheets (CssParser::fontStylesheetHosts()) */
     private array $fontHosts;
 
@@ -59,6 +62,7 @@ final class StylesheetInliner
         $loaded = $crossOrigin = $this->importWarnings = 0;
         $this->baseUrl = $pageUrl;
         $this->baseSeen = false;
+        $this->lastGt = strrpos($html, '>') ?: (str_starts_with($html, '>') ? 0 : -1);
         $out = '';
         $copied = 0;
         $pos = 0;
@@ -173,6 +177,12 @@ final class StylesheetInliner
     /** @return string|null|false the match at $offset, null for none, false on a PCRE error */
     private function match(string $pattern, string $subject, int $offset): string|null|false
     {
+        // Every pattern needs a closing `>` after the offset; without one it would scan to the end of the page for nothing
+        // (one attempt per unclosed tag: quadratic). One strrpos() per page replaces those scans.
+        if ($offset >= $this->lastGt) {
+            return null;
+        }
+
         $result = preg_match($pattern, $subject, $m, 0, $offset);
 
         return $result === false ? false : ($result === 1 ? $m[0] : null);
@@ -277,6 +287,10 @@ final class StylesheetInliner
             $css = $load($url);
         } catch (ResponseTooLarge) {
             $warnings[] = "Stylesheet {$name} was not inlined: larger than {$this->maxBytes} bytes.";
+
+            return null;
+        } catch (NotAStylesheet $e) {
+            $warnings[] = "Stylesheet {$name} could not be loaded: the server answered with {$e->mediaType} (an HTML page), not CSS.";
 
             return null;
         } catch (Throwable $e) {

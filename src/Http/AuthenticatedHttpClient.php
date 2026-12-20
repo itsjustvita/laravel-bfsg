@@ -587,9 +587,51 @@ class AuthenticatedHttpClient
     /** The `_token` of a Laravel form, or the csrf-token meta tag. */
     private function csrfField(string $html): ?string
     {
-        foreach (['/<input\b[^>]*\bname=["\']_token["\'][^>]*>/i', '/<meta\b[^>]*\bname=["\']csrf-token["\'][^>]*>/i'] as $tag) {
-            if (preg_match($tag, $html, $m) === 1 && preg_match('/\b(?:value|content)=["\']([^"\']*)["\']/i', $m[0], $value) === 1) {
-                return html_entity_decode($value[1], ENT_QUOTES);
+        foreach ([['input', '_token', 'value'], ['meta', 'csrf-token', 'content']] as [$element, $name, $valueAttribute]) {
+            $attributes = $this->firstTagWithName($html, $element, $name);
+
+            if ($attributes !== null && isset($attributes[$valueAttribute])) {
+                return html_entity_decode($attributes[$valueAttribute], ENT_QUOTES);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The attributes (lowercased name => raw value; quoted or unquoted, the first of a name wins) of the first
+     * `<$element>` tag of $html whose `name` attribute is $name, null when there is none. Tags are cut at the next `>`
+     * with strpos and each is read once, so the cost is linear in the page; an unclosed tag ends the search.
+     *
+     * @return array<string, string>|null
+     */
+    private function firstTagWithName(string $html, string $element, string $name): ?array
+    {
+        $offset = 0;
+        $skip = strlen($element) + 1;
+
+        while (($start = stripos($html, '<'.$element, $offset)) !== false) {
+            $end = strpos($html, '>', $start);
+
+            if ($end === false) {
+                return null;
+            }
+
+            $offset = $end + 1;
+
+            if (preg_match('/[a-z0-9_]/i', $html[$start + $skip] ?? '>') === 1) {
+                continue; // <inputs>, <metadata>: another element
+            }
+
+            preg_match_all('/([^\s=<>"\'\/]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]*)))?/', substr($html, $start + $skip, $end - $start - $skip), $matches, PREG_SET_ORDER);
+            $attributes = [];
+
+            foreach ($matches as $match) {
+                $attributes[strtolower($match[1])] ??= ($match[2] ?? '').($match[3] ?? '').($match[4] ?? '');
+            }
+
+            if (isset($attributes['name']) && strtolower($attributes['name']) === $name) {
+                return $attributes;
             }
         }
 

@@ -9,8 +9,11 @@ use ItsJustVita\LaravelBfsg\Http\AuthenticatedHttpClient;
 use ItsJustVita\LaravelBfsg\Http\AuthenticationFailed;
 use ItsJustVita\LaravelBfsg\Http\ResponseTooLarge;
 use ItsJustVita\LaravelBfsg\Tests\Support\LoopbackOrigin;
+use ItsJustVita\LaravelBfsg\Tests\Support\PerformanceBudget;
 use ItsJustVita\LaravelBfsg\Tests\Support\ProxyVariables;
 use ItsJustVita\LaravelBfsg\Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 
 class AuthenticatedHttpClientTest extends TestCase
 {
@@ -76,6 +79,79 @@ class AuthenticatedHttpClientTest extends TestCase
         Http::assertSent(fn (Request $request) => $request->url() === 'https://app.example.com/dashboard'
             && str_contains($request->header('Cookie')[0] ?? '', 'app_session=authenticated')
             && str_contains($request->header('Cookie')[0] ?? '', 'XSRF-TOKEN=xsrf%3Dvalue'));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function quotedTokenFields(): array
+    {
+        return [
+            'double quotes' => ['<input type="hidden" name="_token" value="abc123">', 'abc123'],
+            'single quotes' => ["<input type='hidden' name='_token' value='abc123'>", 'abc123'],
+            'value first' => ['<input value="abc123" type="hidden" name="_token">', 'abc123'],
+            'upper case' => ['<INPUT TYPE="hidden" NAME="_token" VALUE="abc123">', 'abc123'],
+            'entities' => ['<input type="hidden" name="_token" value="a&amp;b">', 'a&b'],
+            'self-closing' => ['<input type="hidden" name="_token" value="abc123" />', 'abc123'],
+        ];
+    }
+
+    #[DataProvider('quotedTokenFields')]
+    public function test_a_quoted_token_field_of_the_login_page_is_sent(string $input, string $expected): void
+    {
+        $this->assertTokenIsSent($input, $expected);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function unquotedTokenFields(): array
+    {
+        return [
+            'as minifiers write it' => ['<input type=hidden name=_token value=abc123>', 'abc123'],
+            'value first' => ['<input value=abc123 type=hidden name=_token>', 'abc123'],
+            'before a self-closing slash' => ['<input type=hidden name=_token value=abc123 />', 'abc123'],
+            'followed by another attribute' => ['<input type=hidden name=_token value=abc123 autocomplete=off>', 'abc123'],
+            'name quoted, value not' => ['<input type="hidden" name="_token" value=abc123>', 'abc123'],
+            'upper case' => ['<INPUT TYPE=hidden NAME=_token VALUE=abc123>', 'abc123'],
+            'a newline ends the value' => ["<input type=hidden\nname=_token\nvalue=abc123\n>", 'abc123'],
+            'base64 characters' => ['<input type=hidden name=_token value=a+b/c==>', 'a+b/c=='],
+        ];
+    }
+
+    #[DataProvider('unquotedTokenFields')]
+    public function test_an_unquoted_token_field_of_the_login_page_is_sent(string $input, string $expected): void
+    {
+        $this->assertTokenIsSent($input, $expected);
+    }
+
+    private function assertTokenIsSent(string $input, string $expected): void
+    {
+        $page = '<html><head><meta name="csrf-token" content="meta-token"></head><body><form method="POST" action="/login">'
+            .$input.'<input name="email"><input name="password" type="password"></form></body></html>';
+        Http::fake(fn (Request $request) => $request->method() === 'GET'
+            ? Http::response($page, 200)
+            : Http::response('', 302, ['Location' => '/home']));
+
+        $this->client()->loginWithForm('https://app.example.com/login', 'u', 'p');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['_token'] === $expected);
+    }
+
+    public function test_a_token_field_without_a_value_falls_back_to_the_meta_token(): void
+    {
+        $this->assertTokenIsSent('<input type="hidden" name="_token">', 'meta-token');
+    }
+
+    #[Group('performance')]
+    public function test_a_login_page_of_unclosed_token_inputs_is_read_in_linear_time(): void
+    {
+        $page = '<html><body>'.str_repeat('<input name=_token ', 20000).'</body></html>';
+        Http::fake(fn (Request $request) => $request->method() === 'GET'
+            ? Http::response($page, 200)
+            : Http::response('', 302, ['Location' => '/home']));
+
+        $start = microtime(true);
+        $this->client()->loginWithForm('https://app.example.com/login', 'u', 'p');
+        $elapsed = microtime(true) - $start;
+
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('took %.3f s', $elapsed));
     }
 
     public function test_form_login_uses_custom_field_names(): void

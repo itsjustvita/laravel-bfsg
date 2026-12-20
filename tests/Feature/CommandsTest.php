@@ -139,6 +139,30 @@ class CommandsTest extends TestCase
         }
     }
 
+    public function test_a_relative_url_with_an_invalid_app_url_names_app_url(): void
+    {
+        config()->set('app.url', 'myapp.test');
+
+        foreach (['/contact', 'myapp.test/contact'] as $url) {
+            [$exitCode, $output] = $this->check(['url' => $url]);
+
+            $this->assertSame(2, $exitCode, $url);
+            $this->assertStringContainsString('app.url', $output->stderr(), $url);
+            $this->assertSame('', $output->stdout(), $url);
+        }
+    }
+
+    public function test_as_for_a_page_of_another_origin_says_origin_not_host(): void
+    {
+        config()->set('app.url', 'http://localhost');
+
+        [$exitCode, $output] = $this->check(['url' => 'http://localhost:8000/dashboard', '--as' => '1']);
+
+        $this->assertSame(2, $exitCode);
+        $this->assertStringContainsString('--as only works for pages of this application (a path or the origin (scheme, host and port) of app.url).', $output->stderr());
+        $this->assertStringNotContainsString('host of app.url', $output->stderr());
+    }
+
     public function test_json_stdout_is_only_the_report(): void
     {
         $this->fakeSite(self::ERRORS);
