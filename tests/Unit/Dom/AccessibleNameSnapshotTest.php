@@ -78,6 +78,13 @@ class AccessibleNameSnapshotTest extends TestCase
 
     public function test_names_match_the_snapshot_recorded_before_the_linear_walks(): void
     {
+        if (LIBXML_VERSION >= 21400) {
+            // The snapshot was recorded with libxml 2.9. From 2.14 on the parser builds another tree for parts of the
+            // corpus (markup inside an SVG title is text there), so element paths differ. The comparison with a copy
+            // of the old walk below runs on every libxml.
+            $this->markTestSkipped('The snapshot belongs to the libxml 2.9 tree.');
+        }
+
         $expected = json_decode((string) file_get_contents(self::SNAPSHOT), true, flags: JSON_THROW_ON_ERROR);
         $actual = self::names();
 
