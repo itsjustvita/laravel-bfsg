@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.3', '8.4', '8.5']
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
         laravel: ['12.*', '13.*']
         stability: [prefer-stable]
         os: [ubuntu-latest]
@@ -119,25 +119,23 @@ jobs:
           extensions: dom, curl, libxml, mbstring, zip
       - run: composer install --prefer-dist --no-interaction
       # Exact Pint version, so a new Pint release cannot turn this job red.
-      - run: composer require --dev "laravel/pint:1.32.1" --no-interaction -W
+      - run: composer require --dev "laravel/pint:1.33.0" --no-interaction -W
       - run: vendor/bin/pint --test
 
   live:
-    # Pinned: Playwright 1.60 has no chromium build for ubuntu 26.04 (what ubuntu-latest now is).
-    # Move to ubuntu-latest together with a deliberate Playwright bump.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 25
-    name: Live smoke test (fresh Laravel app, PHP 8.5)
+    name: Live smoke test (fresh Laravel app, PHP 8.6)
     env:
       # Pinned: a new Playwright release (new browser build, changed system packages) must not turn this job red.
       # Bump it deliberately, together with the cache key below.
-      PLAYWRIGHT_VERSION: 1.60.0
+      PLAYWRIGHT_VERSION: 1.66.1
     steps:
       - uses: actions/checkout@v7
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.5'
+          php-version: '8.6'
           extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite
           coverage: none
       - name: Create a fresh Laravel app
