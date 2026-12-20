@@ -535,12 +535,21 @@ class UrlFetcher
         return strtolower(trim(explode(';', $contentType)[0]));
     }
 
-    /** The media type of a stylesheet answer; of combined values (`text/html, text/css`) the last entry decides, as in browsers. */
+    /**
+     * The media type of a stylesheet answer. Of combined values (`text/html, text/css`) the last entry that names a
+     * type decides, as in browsers (Fetch, "extract a MIME type"): empty entries and the wildcard are skipped.
+     */
     private static function stylesheetMediaType(string $contentType): string
     {
-        $entries = explode(',', $contentType);
+        foreach (array_reverse(explode(',', $contentType)) as $entry) {
+            $type = self::mediaType($entry);
 
-        return self::mediaType($entries[array_key_last($entries)]);
+            if ($type !== '' && $type !== '*/*') {
+                return $type;
+            }
+        }
+
+        return '';
     }
 
     private static function isHtmlType(string $contentType): bool

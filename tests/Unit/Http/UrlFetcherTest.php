@@ -526,6 +526,8 @@ class UrlFetcherTest extends TestCase
             'octet-stream' => [['Content-Type' => 'application/octet-stream']],
             'no content type' => [[]],
             'html first, css last' => [['Content-Type' => 'text/html, text/css']],
+            'html first, css with a trailing comma last' => [['Content-Type' => 'text/html, text/css,']],
+            'only empty entries' => [['Content-Type' => ' , ']],
         ];
     }
 
@@ -555,6 +557,9 @@ class UrlFetcherTest extends TestCase
             'xhtml with a charset' => ['Application/XHTML+XML; charset=utf-8'],
             'css first, html last' => ['text/css, text/html'],
             'css first, html with a charset last' => ['text/css, Text/HTML; charset=utf-8'],
+            'html with a trailing comma' => ['text/html,'],
+            'html followed by an empty entry' => ['text/html, '],
+            'html followed by a wildcard' => ['text/html, */*'],
         ];
     }
 
@@ -573,8 +578,7 @@ class UrlFetcherTest extends TestCase
         $this->assertStringNotContainsString('color:#fff', $page->html);
         $this->assertCount(1, $page->warnings);
         $this->assertStringStartsWith('Stylesheet /a.css could not be loaded:', $page->warnings[0]);
-        $entries = explode(',', $contentType);
-        $this->assertStringContainsString(strtolower(trim(explode(';', $entries[array_key_last($entries)])[0])), strtolower($page->warnings[0]));
+        $this->assertStringContainsString(str_contains(strtolower($contentType), 'xhtml') ? 'application/xhtml+xml' : 'text/html', $page->warnings[0]);
         $this->assertSame([['contrast.stylesheets_missing', Severity::Notice, ['count' => 1]]], self::contrast($page->html));
     }
 
