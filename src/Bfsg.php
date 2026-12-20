@@ -135,13 +135,17 @@ class Bfsg
     }
 
     /**
-     * @param  array{url?: ?string, locale?: ?string, ignoredSelectors?: list<string>, fragment?: ?bool}  $options
+     * `rendered`: the HTML is a browser's DOM after the page's scripts ran (bfsg:check --browser); attributes and text
+     * that Alpine, Vue or Livewire bind then no longer count as present (HtmlDocument::isRendered()). Default false.
+     *
+     * @param  array{url?: ?string, locale?: ?string, ignoredSelectors?: list<string>, fragment?: ?bool, rendered?: bool}  $options
      */
     public function analyze(string $html, array $options = []): AnalysisResult
     {
         $document = HtmlDocument::fromHtml($html, [
             'fragment' => $options['fragment'] ?? null,
             'ignoredSelectors' => $options['ignoredSelectors'] ?? (array) $this->setting('bfsg.ignored_selectors', []),
+            'rendered' => (bool) ($options['rendered'] ?? false),
         ]);
 
         return $this->analyzeDocument($document, $options);

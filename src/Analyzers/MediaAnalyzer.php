@@ -44,7 +44,7 @@ class MediaAnalyzer extends BaseAnalyzer
         $src = $this->mediaSource($video);
         $muted = $video->hasAttribute('muted');
         $autoplay = $video->hasAttribute('autoplay');
-        $controlled = $video->hasAttribute('controls') || $this->hasPlayerHint($video);
+        $controlled = ! $this->attributeMissing($video, 'controls') || $this->hasPlayerHint($video);
         $kinds = array_map(
             fn (DOMElement $track) => $track->hasAttribute('kind') ? Element::enumAttr($track, 'kind') : 'subtitles',
             $this->query('./track', $video),
@@ -75,7 +75,7 @@ class MediaAnalyzer extends BaseAnalyzer
             $this->report('autoplay_with_audio', Severity::Error, '1.4.2', $audio, ['tag' => 'audio']);
         }
 
-        if ($audio->hasAttribute('aria-describedby') || $audio->hasAttribute('aria-details') || $this->hasTranscriptNearby($audio)) {
+        if (! $this->attributeMissing($audio, 'aria-describedby') || ! $this->attributeMissing($audio, 'aria-details') || $this->hasTranscriptNearby($audio)) {
             return;
         }
 
@@ -86,7 +86,7 @@ class MediaAnalyzer extends BaseAnalyzer
     {
         $src = trim($iframe->getAttribute('src')) ?: trim($iframe->getAttribute('data-src'));
 
-        if ($this->authoredName($iframe) === '') {
+        if ($this->authoredNameMissing($iframe)) {
             $this->report('iframe_missing_title', Severity::Error, '4.1.2', $iframe, ['src' => Text::truncate($src, self::MAX_SRC)]);
         }
 

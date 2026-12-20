@@ -47,7 +47,8 @@ class SemanticHTMLAnalyzer extends BaseAnalyzer
     protected function checkSections(): void
     {
         foreach ($this->queryVisible('//section') as $section) {
-            if (trim($section->getAttribute('aria-label')) !== '' || trim($section->getAttribute('aria-labelledby')) !== '') {
+            if (trim($section->getAttribute('aria-label')) !== '' || trim($section->getAttribute('aria-labelledby')) !== ''
+                || $this->valueIsBound($section, 'aria-label') || $this->valueIsBound($section, 'aria-labelledby')) {
                 continue;
             }
 
@@ -67,7 +68,8 @@ class SemanticHTMLAnalyzer extends BaseAnalyzer
     protected function checkLists(): void
     {
         foreach ($this->queryVisible('//ul|//ol') as $list) {
-            if ($this->query('./li', $list) !== [] || $this->isLikelyDynamic($list)) {
+            // A template child (Alpine x-for, Vue v-for, a vanilla row template) or bound content fills the list in the browser.
+            if ($this->query('./li', $list) !== [] || $this->isLikelyDynamic($list) || $this->hasTemplateChild($list) || $this->hasBoundContent($list)) {
                 continue;
             }
 

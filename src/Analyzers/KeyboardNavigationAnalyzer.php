@@ -105,11 +105,11 @@ class KeyboardNavigationAnalyzer extends BaseAnalyzer
                 continue;
             }
 
-            if ($this->authoredName($element) === '') {
+            if ($this->authoredNameMissing($element)) {
                 $this->report('dialog_missing_name', Severity::Error, '4.1.2', $element);
             }
 
-            if (! $isElement && ! in_array(Element::enumAttr($element, 'aria-modal'), ['true', 'false'], true)) {
+            if (! $isElement && ! in_array(Element::enumAttr($element, 'aria-modal'), ['true', 'false'], true) && ! $this->valueIsBound($element, 'aria-modal')) {
                 $this->report('dialog_missing_aria_modal', Severity::Warning, '4.1.2', $element);
             }
         }

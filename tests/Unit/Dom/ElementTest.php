@@ -230,4 +230,100 @@ class ElementTest extends TestCase
         $this->assertFalse(Element::hasAnyClassToken($element, ['success', 'aler']));
         $this->assertFalse(Element::hasAnyClassToken($this->el('<div data-t>x</div>'), ['alert']));
     }
+
+    public function test_binds_knows_the_three_binding_prefixes(): void
+    {
+        foreach ([':aria-label', 'x-bind:aria-label', 'v-bind:aria-label'] as $name) {
+            $this->assertTrue(Element::binds($this->el('<button data-t '.$name.'="x"></button>'), 'aria-label'), $name);
+        }
+    }
+
+    public function test_binds_accepts_modifiers_and_ignores_case(): void
+    {
+        $this->assertTrue(Element::binds($this->el('<button data-t :aria-label.attr="x"></button>'), 'aria-label'));
+        $this->assertTrue(Element::binds($this->el('<button data-t v-bind:aria-label.attr.prop="x"></button>'), 'aria-label'));
+        $this->assertTrue(Element::binds($this->el('<button data-t X-BIND:ARIA-LABEL="x"></button>'), 'aria-label'));
+        $this->assertTrue(Element::binds($this->el('<button data-t :aria-label="x"></button>'), 'Aria-Label'));
+    }
+
+    public function test_an_argument_less_spread_binding_binds_every_attribute(): void
+    {
+        $this->assertTrue(Element::binds($this->el('<button data-t x-bind="trigger"></button>'), 'aria-label'));
+        $this->assertTrue(Element::binds($this->el('<img data-t v-bind="attrs">'), 'alt'));
+        $this->assertFalse(Element::binds($this->el('<img data-t x-binding="attrs">'), 'alt'));
+    }
+
+    public function test_binds_ignores_static_attributes_handlers_and_other_names(): void
+    {
+        $cases = [
+            '<button data-t aria-label="x"></button>' => 'a static attribute is not bound',
+            '<button data-t x-on:aria-label="x"></button>' => 'x-on: is a handler',
+            '<button data-t @aria-label="x"></button>' => '@ is rewritten to x-on:',
+            '<button data-t :class="x"></button>' => 'another attribute',
+            '<button data-t :aria-labelledby="x"></button>' => 'a longer name with the same start',
+            '<button data-t :aria-labelx.attr="x"></button>' => 'a longer name before a modifier',
+            '<button data-t data-bind:aria-label="x"></button>' => 'not a binding prefix',
+            '<button data-t wire:model="aria-label"></button>' => 'a Livewire directive',
+            '<button data-t :="x"></button>' => 'no attribute name',
+        ];
+
+        foreach ($cases as $html => $reason) {
+            $this->assertFalse(Element::binds($this->el($html), 'aria-label'), $reason);
+        }
+    }
+
+    public function test_has_bound_content(): void
+    {
+        foreach (['x-text', 'x-html', 'v-text', 'v-html', 'wire:text', 'WIRE:TEXT'] as $name) {
+            $this->assertTrue(Element::hasBoundContent($this->el('<h2 data-t '.$name.'="t"></h2>')), $name);
+        }
+
+        foreach (['x-for', 'x-if', 'v-for', 'v-if'] as $name) {
+            $this->assertTrue(Element::hasBoundContent($this->el('<ul data-t><template '.$name.'="t"><li>x</li></template></ul>')), $name);
+        }
+    }
+
+    public function test_other_directives_and_templates_are_no_bound_content(): void
+    {
+        $cases = [
+            '<h2 data-t x-show="t"></h2>' => 'visibility',
+            '<h2 data-t wire:model="t"></h2>' => 'a Livewire model',
+            '<h2 data-t :text="t"></h2>' => 'a bound attribute named text',
+            '<h2 data-t x-on:text="t"></h2>' => 'a handler',
+            '<h2 data-t x-texts="t"></h2>' => 'a longer name',
+            '<ul data-t><template><li>x</li></template></ul>' => 'a template without a directive',
+            '<ul data-t><template x-teleport="body"><li>x</li></template></ul>' => 'a teleported template',
+            '<ul data-t><li><template x-for="i in items"><b>x</b></template></li></ul>' => 'a template that is not a child',
+            '<ul data-t><li x-for="i in items">x</li></ul>' => 'a directive on a child that is not a template',
+        ];
+
+        foreach ($cases as $html => $reason) {
+            $this->assertFalse(Element::hasBoundContent($this->el($html)), $reason);
+        }
+    }
+
+    public function test_binds_content_and_rendering_templates_are_the_two_halves_of_bound_content(): void
+    {
+        $this->assertTrue(Element::bindsContent($this->el('<p data-t x-text="t"></p>')));
+        $this->assertFalse(Element::bindsContent($this->el('<ul data-t><template x-for="i in items"><li>x</li></template></ul>')));
+        $this->assertTrue(Element::isRenderingTemplate($this->el('<template data-t x-if="t"><b>x</b></template>')));
+        $this->assertFalse(Element::isRenderingTemplate($this->el('<template data-t><b>x</b></template>')));
+        $this->assertFalse(Element::isRenderingTemplate($this->el('<div data-t x-for="i in items"></div>')), 'only a template renders its content');
+    }
+
+    public function test_hides_itself_looks_at_the_element_only(): void
+    {
+        $this->assertTrue(Element::hidesItself($this->el('<p data-t hidden>x</p>')));
+        $this->assertTrue(Element::hidesItself($this->el('<p data-t style="display: none">x</p>')));
+        $this->assertFalse(Element::hidesItself($this->el('<div hidden><p data-t>x</p></div>')));
+        $this->assertFalse(Element::hidesItself($this->el('<template><p data-t>x</p></template>')));
+    }
+
+    public function test_declares_is_a_static_or_a_bound_attribute(): void
+    {
+        $this->assertTrue(Element::declares($this->el('<img data-t alt="">'), 'alt'));
+        $this->assertTrue(Element::declares($this->el('<img data-t :alt="t">'), 'alt'));
+        $this->assertTrue(Element::declares($this->el('<img data-t x-bind="attrs">'), 'alt'));
+        $this->assertFalse(Element::declares($this->el('<img data-t :src="t">'), 'alt'));
+    }
 }

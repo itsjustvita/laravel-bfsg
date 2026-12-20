@@ -56,7 +56,9 @@ class PageTitleAnalyzer extends BaseAnalyzer
         $text = $this->text($title);
 
         if ($text === '') {
-            $this->report('empty_title', Severity::Error, '2.4.2', $title);
+            if (! $this->hasBoundContent($title)) {
+                $this->report('empty_title', Severity::Error, '2.4.2', $title);
+            }
 
             return;
         }

@@ -76,7 +76,7 @@ class ErrorHandlingAnalyzer extends BaseAnalyzer
     {
         foreach ($fields as $field) {
             foreach (self::ERROR_ATTRIBUTES as $attribute) {
-                if (trim($field->getAttribute($attribute)) !== '') {
+                if (trim($field->getAttribute($attribute)) !== '' || $this->valueIsBound($field, $attribute)) {
                     return true;
                 }
             }

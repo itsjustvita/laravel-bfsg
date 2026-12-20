@@ -92,7 +92,9 @@ class InputPurposeAnalyzer extends BaseAnalyzer
             }
 
             if ($value === '') {
-                $this->report('missing_autocomplete', Severity::Warning, '1.3.5', $field, ['name' => $this->fieldName($field)]);
+                if (! $this->valueIsBound($field, 'autocomplete')) {
+                    $this->report('missing_autocomplete', Severity::Warning, '1.3.5', $field, ['name' => $this->fieldName($field)]);
+                }
             } elseif (strtolower($value) === 'off' || $offSynonym) {
                 $this->report('autocomplete_off_on_personal_field', Severity::Notice, '1.3.5', $field, ['name' => $this->fieldName($field)]);
             }

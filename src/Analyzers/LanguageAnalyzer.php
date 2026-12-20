@@ -66,7 +66,9 @@ class LanguageAnalyzer extends BaseAnalyzer
         }
 
         if (! $html->hasAttribute('lang')) {
-            $this->report('missing_lang', Severity::Error, '3.1.1', $html);
+            if ($this->attributeMissing($html, 'lang')) {
+                $this->report('missing_lang', Severity::Error, '3.1.1', $html);
+            }
         } elseif (trim($html->getAttribute('lang')) === '') {
             $this->report('empty_lang', Severity::Error, '3.1.1', $html);
         }

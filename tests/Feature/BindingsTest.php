@@ -1,0 +1,289 @@
+<?php
+
+namespace ItsJustVita\LaravelBfsg\Tests\Feature;
+
+use ItsJustVita\LaravelBfsg\Bfsg;
+use ItsJustVita\LaravelBfsg\Tests\TestCase;
+use ItsJustVita\LaravelBfsg\Violation;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+/** Finding A1 and A19 (D1, D2): attributes and text that Alpine, Vue or Livewire bind in the browser, through Bfsg::analyze(). */
+class BindingsTest extends TestCase
+{
+    /**
+     * @param  array{rendered?: bool}  $options
+     * @return list<Violation>
+     */
+    private function violations(string $html, array $options = []): array
+    {
+        return (new Bfsg)->analyze($html, $options)->all();
+    }
+
+    /** @param  list<Violation>  $violations */
+    private function assertFinding(array $violations, string $key, string $element): void
+    {
+        foreach ($violations as $violation) {
+            if ($violation->key === $key && $violation->element === $element) {
+                $this->addToAssertionCount(1);
+
+                return;
+            }
+        }
+
+        $this->fail("No {$key} on {$element}. Found: ".$this->describe($violations));
+    }
+
+    /**
+     * @param  list<Violation>  $violations
+     * @param  list<string>  $keys
+     */
+    private function assertNoFinding(array $violations, array $keys): void
+    {
+        $found = array_values(array_filter($violations, fn (Violation $violation) => in_array($violation->key, $keys, true)));
+
+        $this->assertSame([], array_map(fn (Violation $violation) => $violation->key.' '.$violation->element, $found), $this->describe($violations));
+    }
+
+    /** @param  list<Violation>  $violations */
+    private function describe(array $violations): string
+    {
+        return implode(', ', array_map(fn (Violation $violation) => $violation->key.' '.$violation->element, $violations));
+    }
+
+    /** The elements of the control tests, with {a} where extra attributes go, the finding each has today and its element. */
+    private const ELEMENTS = [
+        ['<button type="button"{a}><svg aria-hidden="true"></svg></button>', 'forms.button_missing_name', 'button'],
+        ['<img src="a.png"{a}{img}>', 'images.missing_alt', 'img'],
+        ['<a href="/x"{a}{link}></a>', 'links.missing_name', 'a'],
+        ['<h2{a}></h2>', 'headings.empty_heading', 'h2'],
+        ['<input type="text"{a}>', 'forms.control_missing_label', 'input'],
+        ['<div role="switch" tabindex="0"{a}>Dark</div>', 'aria.missing_required_state', 'div'],
+        ['<iframe src="/x"{a}></iframe>', 'media.iframe_missing_title', 'iframe'],
+        ['<ul{a}></ul>', 'semantic.empty_list', 'ul'],
+    ];
+
+    private function assertElementsKeepTheirFindings(string $attributes, string $image = '', string $link = ''): void
+    {
+        $html = '';
+
+        foreach (self::ELEMENTS as [$element]) {
+            $html .= str_replace(['{a}', '{img}', '{link}'], [$attributes, $image, $link], $element);
+        }
+
+        foreach ([[], ['rendered' => true]] as $options) {
+            $violations = $this->violations('<div>'.$html.'</div>', $options);
+
+            foreach (self::ELEMENTS as [, $key, $element]) {
+                $this->assertFinding($violations, $key, $element);
+            }
+        }
+    }
+
+    // Step 1: controls. They pass before and after the change.
+
+    public function test_elements_without_bindings_keep_their_errors(): void
+    {
+        $this->assertElementsKeepTheirFindings('');
+    }
+
+    public function test_unrelated_bindings_do_not_exempt(): void
+    {
+        $this->assertElementsKeepTheirFindings(
+            ' :class="x" x-bind:class="x" @click="go()" x-on:click="go()" wire:click="go" x-show="open" x-data="{}" :type="t"',
+            ' :src="u"',
+            ' :href="u"',
+        );
+    }
+
+    public function test_a_binding_on_another_element_does_not_exempt(): void
+    {
+        $this->assertFinding($this->violations('<div><span :aria-label="x"></span><button type="button"><svg aria-hidden="true"></svg></button></div>'), 'forms.button_missing_name', 'button');
+        $this->assertFinding($this->violations('<div><button type="button"><span aria-hidden="true" x-text="n"></span></button></div>'), 'forms.button_missing_name', 'button');
+        $this->assertFinding($this->violations('<div><button type="button"><span hidden x-text="n"></span></button></div>'), 'forms.button_missing_name', 'button');
+        $this->assertFinding($this->violations('<div><h2><span style="display: none" wire:text="t"></span></h2></div>'), 'headings.empty_heading', 'h2');
+        $this->assertFinding($this->violations('<div><label :for="f">Name</label><input type="text" id="n"></div>'), 'forms.control_missing_label', 'input#n');
+    }
+
+    // A template renders its content into the element, but content that names nothing stays nameless once rendered.
+    public function test_a_template_that_renders_no_name_does_not_exempt(): void
+    {
+        $this->assertFinding($this->violations('<div><button type="button"><template x-if="!loading"><svg aria-hidden="true"></svg></template></button></div>'), 'forms.button_missing_name', 'button');
+        $this->assertFinding($this->violations('<div><a href="/r"><template x-for="star in stars"><i class="fa fa-star"></i></template></a></div>'), 'links.missing_name', 'a');
+        $this->assertFinding($this->violations('<div><h2><template x-if="loading"><span class="skeleton" hidden x-text="t"></span></template></h2></div>'), 'headings.empty_heading', 'h2');
+    }
+
+    public function test_bound_id_without_a_label_that_binds_for_is_still_missing_a_label(): void
+    {
+        $this->assertFinding($this->violations('<div><input type="search" x-bind:id="$id(\'q\')"></div>'), 'forms.control_missing_label', 'input');
+        $this->assertFinding(
+            $this->violations('<div><div x-data="{}"><label x-bind:for="$id(\'q\')">Search</label></div><div x-data="{}"><input type="search" x-bind:id="$id(\'q\')"></div></div>'),
+            'forms.control_missing_label',
+            'input',
+        );
+        // A static IDREF to an element whose id is bound stays as today.
+        $this->assertFinding($this->violations('<div><label for="q">Search</label><input type="search" :id="q"></div>'), 'forms.control_missing_label', 'input');
+    }
+
+    public function test_static_values_next_to_a_binding_are_still_judged(): void
+    {
+        $violations = $this->violations('<div><a href="/x" :title="t">here</a><h2 :title="t">Hi</h2><img src="a.png" alt="image" :title="t"></div>');
+
+        $this->assertFinding($violations, 'links.non_descriptive', 'a');
+        $this->assertFinding($violations, 'headings.short_heading', 'h2');
+        $this->assertFinding($violations, 'images.suspicious_alt', 'img');
+    }
+
+    // Livewire renders on the server: wire:poll binds no content, so an empty list stays empty (D2 lists rule).
+    public function test_livewire_poll_alone_does_not_make_a_list_dynamic(): void
+    {
+        $this->assertFinding($this->violations('<div><ul wire:poll></ul></div>'), 'semantic.empty_list', 'ul');
+    }
+
+    // Step 2.
+
+    private const MISSING_NAME_KEYS = [
+        'forms.button_missing_name', 'forms.control_missing_label', 'aria.missing_required_state', 'images.missing_alt',
+        'links.missing_name', 'headings.empty_heading', 'media.iframe_missing_title', 'keyboard.dialog_missing_name',
+        'semantic.empty_list', 'images.svg_missing_name',
+    ];
+
+    /** Finding A1, first repro: Filament 5.9 search field. */
+    private const FILAMENT_SEARCH = <<<'HTML'
+        <div x-id="['input']"><label x-bind:for="$id('input')" class="fi-sr-only">Search</label><input type="search" autocomplete="off" placeholder="Search" x-bind:id="$id('input')" class="fi-input"></div>
+        HTML;
+
+    /** Finding A1, second repro: generic Alpine. */
+    private const ALPINE = <<<'HTML'
+        <div x-data="{ on: false, open: false }"><button type="button" :aria-label="open ? 'Close menu' : 'Open menu'" @click="open = !open"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14"/></svg></button><button type="button" role="switch" x-bind:aria-checked="on.toString()" @click="on = !on">Dark mode</button><img :src="photo.url" :alt="photo.caption"><a href="/profile" x-text="user.name"></a><h2 x-text="title"></h2></div>
+        HTML;
+
+    /** Finding A19. */
+    private const ALPINE_LIST = <<<'HTML'
+        <ul x-data="{ items: ['a','b'] }"><template x-for="item in items" :key="item"><li x-text="item"></li></template></ul>
+        HTML;
+
+    public function test_filament_search_field_is_not_missing_a_label(): void
+    {
+        $this->assertNoFinding($this->violations(self::FILAMENT_SEARCH), ['forms.control_missing_label']);
+    }
+
+    public function test_alpine_bound_names_states_and_content_are_not_missing(): void
+    {
+        $this->assertNoFinding($this->violations(self::ALPINE), self::MISSING_NAME_KEYS);
+    }
+
+    public function test_vue_and_livewire_bindings_count(): void
+    {
+        $html = '<div id="app">'
+            .'<button type="button" v-bind:aria-label="label"><svg aria-hidden="true"></svg></button>'
+            .'<a href="/p" v-text="name"></a>'
+            .'<h2 v-html="title"></h2>'
+            .'<h3 wire:text="heading"></h3>'
+            .'<img src="a.png" v-bind:alt="caption">'
+            .'<iframe src="/map" :title="mapTitle"></iframe>'
+            .'<dialog :aria-label="dialogTitle"><p>Body</p></dialog>'
+            .'<button type="button" :aria-label.attr="close"><svg aria-hidden="true"></svg></button>'
+            .'</div>';
+
+        $this->assertNoFinding($this->violations($html), self::MISSING_NAME_KEYS);
+    }
+
+    public function test_spread_binding_counts_for_any_attribute(): void
+    {
+        $this->assertNoFinding(
+            $this->violations('<div><button type="button" x-bind="trigger"><svg aria-hidden="true"></svg></button><img v-bind="attrs"></div>'),
+            self::MISSING_NAME_KEYS,
+        );
+    }
+
+    public function test_bound_content_in_a_descendant_names_the_ancestor(): void
+    {
+        $html = '<div><a href="/p"><span x-text="user.name"></span></a>'
+            .'<button type="button"><img :alt="t" src="i.png"></button>'
+            .'<h2><template x-if="t"><span x-text="t"></span></template></h2></div>';
+
+        $this->assertNoFinding($this->violations($html), self::MISSING_NAME_KEYS);
+    }
+
+    public function test_labels_with_bound_content_or_bound_for_name_their_control(): void
+    {
+        $html = '<div><label for="a" x-text="l"></label><input id="a">'
+            .'<label><span v-text="l"></span><input type="text"></label>'
+            .'<span id="n" x-text="t"></span><input aria-labelledby="n">'
+            .'<div x-data="{}"><label :for="$id(\'c\')">City</label><select x-bind:id="$id(\'c\')"></select></div></div>';
+
+        $this->assertNoFinding($this->violations($html), self::MISSING_NAME_KEYS);
+    }
+
+    public function test_dynamic_lists_are_not_empty_lists(): void
+    {
+        $html = '<div>'.self::ALPINE_LIST
+            .'<ol><template v-for="item in items"><li>{{ item }}</li></template></ol>'
+            .'<ul><template data-row></template></ul>'
+            .'<ul x-html="itemsHtml"></ul>'
+            .'<ul wire:text="summary"></ul></div>';
+
+        $this->assertNoFinding($this->violations($html), ['semantic.empty_list']);
+    }
+
+    public function test_bindings_do_not_count_in_a_rendered_document(): void
+    {
+        $violations = $this->violations(self::ALPINE, ['rendered' => true]);
+
+        $this->assertFinding($violations, 'forms.button_missing_name', 'button');
+        $this->assertFinding($violations, 'aria.missing_required_state', 'button');
+        $this->assertFinding($violations, 'images.missing_alt', 'img');
+        $this->assertFinding($violations, 'links.missing_name', 'a');
+        $this->assertFinding($violations, 'headings.empty_heading', 'h2');
+
+        $this->assertFinding($this->violations(self::FILAMENT_SEARCH, ['rendered' => true]), 'forms.control_missing_label', 'input.fi-input');
+        $this->assertFinding($this->violations(self::ALPINE_LIST, ['rendered' => true]), 'semantic.empty_list', 'ul');
+    }
+
+    /**
+     * Every other check that reports a missing or empty name, attribute or content: the static page has the finding,
+     * the page with the binding has it only when it is rendered.
+     *
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string}>
+     */
+    public static function otherMissingChecks(): array
+    {
+        $document = fn (string $html, string $head = '<title>Bindings test page</title>') => '<!DOCTYPE html>'.str_replace('{head}', $head, $html);
+        $page = '<html{lang}><head>{head}</head><body><main><h1>Bindings</h1></main></body></html>';
+        $th = '<table><caption>C</caption><tr><th{a}>X</th><th{a}>A</th></tr><tr><th{a}>R</th><td>1</td></tr></table>';
+        $radios = '<input type="radio" name="r" aria-label="A"><input type="radio" name="r" aria-label="B">';
+
+        return [
+            'image input alt' => ['<div><input type="image" src="go.png"></div>', '<div><input type="image" src="go.png" :alt="t"></div>', 'images.missing_alt', 'input'],
+            'image input aria-label' => ['<div><input type="image" src="go.png"></div>', '<div><input type="image" src="go.png" :aria-label="t"></div>', 'images.missing_alt', 'input'],
+            'area alt' => ['<div><map name="m"><area href="/a"></map></div>', '<div><map name="m"><area href="/a" :alt="t"></map></div>', 'images.area_missing_alt', 'area'],
+            'svg title' => ['<div><svg viewBox="0 0 1 1"><title></title></svg></div>', '<div><svg viewBox="0 0 1 1"><title x-text="t"></title></svg></div>', 'images.svg_missing_name', 'svg'],
+            'svg in a control with a bound name' => ['<div><button type="button"><svg viewBox="0 0 1 1"></svg></button></div>', '<div><button type="button" :aria-label="t"><svg viewBox="0 0 1 1"></svg></button></div>', 'images.svg_missing_name', 'svg'],
+            'empty alt in a link with a bound name' => ['<div><a href="/p"><img src="a.png" alt=""></a></div>', '<div><a href="/p" :aria-label="t"><img src="a.png" alt=""></a></div>', 'images.possibly_decorative', 'img'],
+            'fieldset legend' => ['<div><fieldset><legend></legend>'.$radios.'</fieldset></div>', '<div><fieldset><legend x-text="t"></legend>'.$radios.'</fieldset></div>', 'forms.radio_group_missing_legend', 'input'],
+            'radiogroup name' => ['<div><div role="radiogroup">'.$radios.'</div></div>', '<div><div role="radiogroup" :aria-label="t">'.$radios.'</div></div>', 'forms.radio_group_missing_legend', 'input'],
+            'dialog labelledby' => ['<div><div role="dialog" aria-modal="true"></div></div>', '<div><div role="dialog" aria-modal="true" x-bind:aria-labelledby="t"></div></div>', 'keyboard.dialog_missing_name', 'div'],
+            'dialog aria-modal' => ['<div><div role="dialog" aria-label="Settings"></div></div>', '<div><div role="dialog" aria-label="Settings" :aria-modal="open"></div></div>', 'keyboard.dialog_missing_aria_modal', 'div'],
+            'video controls' => ['<div><video src="v.mp4" muted></video></div>', '<div><video src="v.mp4" muted :controls="c"></video></div>', 'media.video_missing_controls', 'video'],
+            'autoplay video controls' => ['<div><video src="v.mp4" autoplay muted></video></div>', '<div><video src="v.mp4" autoplay muted :controls="c"></video></div>', 'media.autoplay_without_pause', 'video'],
+            'audio description' => ['<div><audio src="a.mp3" controls></audio></div>', '<div><audio src="a.mp3" controls :aria-describedby="t"></audio></div>', 'media.audio_missing_transcript', 'audio'],
+            'section name' => ['<div><section><p>Text</p></section></div>', '<div><section :aria-label="t"><p>Text</p></section></div>', 'semantic.section_without_heading', 'section'],
+            'table name' => ['<div><table><tr><th>A</th></tr><tr><td>1</td></tr></table></div>', '<div><table :aria-label="t"><tr><th>A</th></tr><tr><td>1</td></tr></table></div>', 'tables.missing_caption', 'table'],
+            'th scope' => ['<div>'.str_replace('{a}', '', $th).'</div>', '<div>'.str_replace('{a}', ' :scope="s"', $th).'</div>', 'tables.th_missing_scope', 'th'],
+            'cell headers' => ['<div><table><caption>C</caption><tr><td>A</td></tr><tr><td>1</td></tr></table></div>', '<div><table><caption>C</caption><tr><td>A</td></tr><tr><td :headers="h">1</td></tr></table></div>', 'tables.missing_headers', 'table'],
+            'document language' => [$document(str_replace('{lang}', '', $page)), $document(str_replace('{lang}', ' :lang="locale"', $page)), 'language.missing_lang', 'html'],
+            'page title' => [$document(str_replace('{lang}', ' lang="en"', $page), '<title></title>'), $document(str_replace('{lang}', ' lang="en"', $page), '<title x-text="t"></title>'), 'page_title.empty_title', 'title'],
+            'autocomplete' => ['<div><input type="email" name="email" aria-label="E-Mail"></div>', '<div><input type="email" name="email" aria-label="E-Mail" :autocomplete="a"></div>', 'input_purpose.missing_autocomplete', 'input'],
+            'error attributes' => ['<div><form novalidate aria-label="F"><input type="email" name="email" aria-label="E-Mail" autocomplete="email"></form></div>', '<div><form novalidate aria-label="F"><input type="email" name="email" aria-label="E-Mail" autocomplete="email" :aria-invalid="bad"></form></div>', 'error_handling.no_error_strategy', 'form'],
+            'live region' => ['<div><div class="alert">Saved</div></div>', '<div><div class="alert" :aria-live="mode">Saved</div></div>', 'status_messages.alert_without_live_region', 'div.alert'],
+        ];
+    }
+
+    #[DataProvider('otherMissingChecks')]
+    public function test_other_checks_for_a_missing_name_attribute_or_content_accept_a_binding(string $static, string $bound, string $key, string $element): void
+    {
+        $this->assertFinding($this->violations($static), $key, $element);
+        $this->assertNoFinding($this->violations($bound), [$key]);
+        $this->assertFinding($this->violations($bound, ['rendered' => true]), $key, $element);
+    }
+}

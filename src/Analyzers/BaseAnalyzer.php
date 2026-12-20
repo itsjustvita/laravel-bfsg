@@ -125,6 +125,64 @@ abstract class BaseAnalyzer implements Analyzer
         return AccessibleName::authored($element, $this->document);
     }
 
+    /*
+     * Bindings (D2). In a document that is not rendered, an attribute that Alpine, Vue or Livewire bind counts as present
+     * with an unknown value and bound content as non-empty with unknown text: a check for a MISSING or EMPTY name,
+     * attribute or content asks these helpers. In a rendered document (bfsg:check --browser) the bindings are evaluated
+     * and the helpers see the DOM only. Analyzers never read isRendered() or the binding attributes themselves.
+     */
+
+    /** The accessible name is empty and, in a document that is not rendered, no binding could supply it (AccessibleName::isDynamic()). */
+    protected function nameMissing(DOMElement $element): bool
+    {
+        return $this->name($element) === ''
+            && ($this->document->isRendered() || ! AccessibleName::isDynamic($element, $this->document));
+    }
+
+    /** The author-supplied name is empty and, in a document that is not rendered, no binding could supply it. */
+    protected function authoredNameMissing(DOMElement $element): bool
+    {
+        return $this->authoredName($element) === ''
+            && ($this->document->isRendered() || ! AccessibleName::isAuthoredDynamic($element, $this->document));
+    }
+
+    /** The attribute is absent and, in a document that is not rendered, not bound (Element::declares()). */
+    protected function attributeMissing(DOMElement $element, string $attribute): bool
+    {
+        return $this->document->isRendered() ? ! $element->hasAttribute($attribute) : ! Element::declares($element, $attribute);
+    }
+
+    /**
+     * Present with an unknown value: no static attribute, and a binding sets it, in a document that is not rendered. A
+     * static value is judged as it is, also when a binding would replace it.
+     */
+    protected function valueIsBound(DOMElement $element, string $attribute): bool
+    {
+        return ! $this->document->isRendered() && ! $element->hasAttribute($attribute) && Element::binds($element, $attribute);
+    }
+
+    /** Bound content (Element::hasBoundContent()), in a document that is not rendered. */
+    protected function hasBoundContent(DOMElement $element): bool
+    {
+        return ! $this->document->isRendered() && Element::hasBoundContent($element);
+    }
+
+    /** A `template` child, whose content a script renders into the element, in a document that is not rendered. */
+    protected function hasTemplateChild(DOMElement $element): bool
+    {
+        if ($this->document->isRendered()) {
+            return false;
+        }
+
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && Element::tag($child) === 'template') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     protected function ownText(DOMElement $element): string
     {
         return Element::ownText($element);

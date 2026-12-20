@@ -39,7 +39,9 @@ class HeadingAnalyzer extends BaseAnalyzer
             $previousLevel = $level;
 
             if ($name === '') {
-                $this->report('empty_heading', Severity::Error, '1.3.1', $heading, ['level' => 'h'.$level], related: ['2.4.6']);
+                if ($this->nameMissing($heading)) {
+                    $this->report('empty_heading', Severity::Error, '1.3.1', $heading, ['level' => 'h'.$level], related: ['2.4.6']);
+                }
             } elseif (Text::length($name) < 3) {
                 $this->report('short_heading', Severity::Notice, '2.4.6', $heading, ['content' => $name]);
             }

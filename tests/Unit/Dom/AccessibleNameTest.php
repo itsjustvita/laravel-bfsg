@@ -152,4 +152,124 @@ class AccessibleNameTest extends TestCase
         $this->assertSame('Hidden text', $this->nameOf('<span id="l" hidden>Hidden text</span><input data-t aria-labelledby="l">'));
         $this->assertSame('Hidden alt', $this->nameOf('<img id="l" hidden src="x.png" alt="Hidden alt"><input data-t aria-labelledby="l">'));
     }
+
+    /** isDynamic() of an element whose static name is empty; of() must not change because of a binding. */
+    private function dynamic(string $html): bool
+    {
+        $doc = HtmlDocument::fromHtml('<html><body>'.$html.'</body></html>');
+        $element = $doc->query('//*[@data-t]')[0];
+
+        $this->assertSame('', AccessibleName::of($element, $doc), 'a binding does not change the static name');
+
+        return AccessibleName::isDynamic($element, $doc);
+    }
+
+    public function test_dynamic_when_the_element_binds_aria_label_aria_labelledby_or_title(): void
+    {
+        $this->assertTrue($this->dynamic('<button data-t :aria-label="t"></button>'));
+        $this->assertTrue($this->dynamic('<input data-t x-bind:aria-labelledby="t">'));
+        $this->assertTrue($this->dynamic('<div data-t role="dialog" v-bind:title="t"></div>'));
+        $this->assertFalse($this->dynamic('<button data-t :aria-describedby="t" :class="c" x-on:click="go"></button>'));
+    }
+
+    public function test_dynamic_when_the_element_binds_its_native_name_attribute(): void
+    {
+        $this->assertTrue($this->dynamic('<img data-t :alt="t">'));
+        $this->assertTrue($this->dynamic('<map><area data-t href="/" :alt="t"></map>'));
+        $this->assertTrue($this->dynamic('<input data-t type="image" src="go.png" :alt="t">'));
+        $this->assertTrue($this->dynamic('<input data-t type="submit" :value="t">'));
+        $this->assertTrue($this->dynamic('<input data-t type="reset" :value="t">'));
+        $this->assertFalse($this->dynamic('<img data-t :src="t">'));
+        $this->assertFalse($this->dynamic('<input data-t type="text" :value="t">'), 'the value of a text field is not its name');
+        $this->assertFalse($this->dynamic('<input data-t type="submit" :alt="t">'));
+        $this->assertFalse($this->dynamic('<img data-t x-text="t">'), 'an image does not take its name from content');
+        $this->assertFalse($this->dynamic('<input data-t type="text" x-text="t">'));
+    }
+
+    public function test_dynamic_when_content_that_names_the_element_is_bound(): void
+    {
+        $this->assertTrue($this->dynamic('<a data-t href="/" x-text="t"></a>'), 'on the element');
+        $this->assertTrue($this->dynamic('<a data-t href="/"><span><b wire:text="t"></b></span></a>'), 'in a descendant');
+        $this->assertTrue($this->dynamic('<button data-t><span :aria-label="t"></span></button>'), 'a descendant binds aria-label');
+        $this->assertTrue($this->dynamic('<button data-t><img src="i.png" :alt="t"></button>'), 'a descendant image binds alt');
+        $this->assertTrue($this->dynamic('<a data-t href="/"><svg><title x-text="t"></title></svg></a>'), 'a descendant svg title');
+        $this->assertTrue($this->dynamic('<h2 data-t><template x-if="t"><span x-text="t"></span></template></h2>'), 'a template renders into it');
+        $this->assertTrue($this->dynamic('<button data-t><template x-if="open">Close</template><template v-if="!open"><span>Open</span></template></button>'), 'text a template renders');
+        $this->assertTrue($this->dynamic('<a data-t href="/"><template x-for="u in users"><img :src="u.src" alt="Avatar"></template></a>'), 'an alt a template renders');
+        $this->assertTrue($this->dynamic('<a data-t href="/"><template x-if="t"><svg><title>Home</title></svg></template></a>'), 'an svg title a template renders');
+        $this->assertTrue($this->dynamic('<a data-t href="/"><template x-if="a"><template x-for="i in items"><b x-text="i"></b></template></template></a>'), 'a nested template');
+        $this->assertTrue($this->dynamic('<div data-t role="heading"><p v-html="t"></p></div>'));
+    }
+
+    public function test_bound_content_the_name_does_not_read_is_not_dynamic(): void
+    {
+        $this->assertFalse($this->dynamic('<button data-t><span aria-hidden="true" x-text="t"></span></button>'), 'aria-hidden');
+        $this->assertFalse($this->dynamic('<button data-t><span hidden x-text="t"></span></button>'), 'not rendered');
+        $this->assertFalse($this->dynamic('<button data-t><span style="display:none"><b x-text="t"></b></span></button>'), 'inside an unrendered element');
+        $this->assertFalse($this->dynamic('<a data-t href="/"><template><span x-text="t"></span></template></a>'), 'a template without a directive');
+        $this->assertFalse($this->dynamic('<button data-t><template x-if="!loading"><svg aria-hidden="true"></svg></template></button>'), 'a template that renders a hidden icon');
+        $this->assertFalse($this->dynamic('<a data-t href="/"><template x-for="s in stars"><i class="fa fa-star"></i>  </template></a>'), 'a template that renders no text');
+        $this->assertFalse($this->dynamic('<h2 data-t><template x-if="t"><span hidden>Loading</span><span style="display: none" x-text="t"></span></template></h2>'), 'a template that renders unrendered content');
+        $this->assertFalse($this->dynamic('<a data-t href="/"><template x-if="t"><img src="a.png" alt=""></template></a>'), 'a template that renders a decorative image');
+        $this->assertFalse($this->dynamic('<a data-t href="/"><script x-text="t"></script></a>'));
+        $this->assertFalse($this->dynamic('<button data-t><img src="i.png" :src="t"></button>'), 'a descendant image binds another attribute');
+        $this->assertFalse($this->dynamic('<button data-t><svg :viewbox="t"><title></title></svg></button>'));
+    }
+
+    public function test_dynamic_when_a_caption_legend_figcaption_or_svg_title_is_bound(): void
+    {
+        $this->assertTrue($this->dynamic('<table data-t><caption x-text="t"></caption><tr><td>1</td></tr></table>'));
+        $this->assertTrue($this->dynamic('<figure data-t><img src="a.png" alt=""><figcaption><span v-text="t"></span></figcaption></figure>'));
+        $this->assertTrue($this->dynamic('<fieldset data-t><legend wire:text="t"></legend></fieldset>'));
+        $this->assertTrue($this->dynamic('<svg data-t><title x-text="t"></title></svg>'));
+        $this->assertFalse($this->dynamic('<table data-t x-text="t"><tr><td></td></tr></table>'), 'a table is named by its caption, not its content');
+        $this->assertFalse($this->dynamic('<fieldset data-t><legend></legend><p x-text="t"></p></fieldset>'));
+        $this->assertFalse($this->dynamic('<svg data-t><desc x-text="t"></desc></svg>'));
+    }
+
+    public function test_dynamic_when_a_bound_id_meets_a_label_that_binds_for_in_the_same_scope(): void
+    {
+        $this->assertTrue($this->dynamic('<div x-id="[\'i\']"><label x-bind:for="$id(\'i\')">Search</label><input data-t type="search" x-bind:id="$id(\'i\')"></div>'), 'x-id scope');
+        $this->assertTrue($this->dynamic('<form x-data="{}"><div><label :for="f">Name</label></div><div><textarea data-t :id="f"></textarea></div></form>'), 'x-data scope');
+        $this->assertTrue($this->dynamic('<label :for="f">Name</label><select data-t :id="f"></select>'), 'the document is the scope');
+        $this->assertTrue($this->dynamic('<div x-data="{}"><label :for="f">Size</label><meter data-t :id="f"></meter></div>'));
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f">Name</label></div><div x-data="{}"><input data-t :id="f"></div>'), 'another scope');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f">Name</label><div x-data="{}"><input data-t :id="f"></div></div>'), 'a nested scope');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f">Name</label><input data-t id="n"></div>'), 'the control does not bind id');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label for="f">Name</label><input data-t :id="f"></div>'), 'the label does not bind for');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f">Name</label><a data-t href="/" :id="f"></a></div>'), 'a link is not labelable');
+    }
+
+    public function test_dynamic_when_a_label_or_a_labelledby_reference_has_bound_content(): void
+    {
+        $this->assertTrue($this->dynamic('<label for="a" x-text="t"></label><input data-t id="a">'), 'label for');
+        $this->assertTrue($this->dynamic('<label><span v-text="t"></span><input data-t type="text"></label>'), 'wrapping label');
+        $this->assertTrue($this->dynamic('<label><img src="i.png" :alt="t"><input data-t type="checkbox"></label>'), 'wrapping label with a bound image');
+        $this->assertTrue($this->dynamic('<span id="n" x-text="t"></span><input data-t aria-labelledby="n">'), 'aria-labelledby');
+        $this->assertTrue($this->dynamic('<span id="n" hidden><b x-text="t"></b></span><input data-t aria-labelledby="n">'), 'a hidden reference is read');
+        $this->assertTrue($this->dynamic('<span id="n" :aria-label="t"></span><div data-t role="dialog" aria-labelledby="n"></div>'), 'a reference that binds aria-label');
+        $this->assertFalse($this->dynamic('<span id="n"></span><input data-t aria-labelledby="n">'));
+        $this->assertFalse($this->dynamic('<span id="n" x-text="t"></span><input data-t aria-labelledby="m">'), 'another id');
+        $this->assertFalse($this->dynamic('<label><span x-text="t"></span><input type="text"><button data-t></button></label>'), 'the label names its first control only');
+        $this->assertFalse($this->dynamic('<label for="a"><span aria-hidden="true" x-text="t"></span></label><input data-t id="a">'), 'hidden label content');
+    }
+
+    public function test_authored_dynamic_ignores_content_and_native_sources(): void
+    {
+        $doc = HtmlDocument::fromHtml('<html><body><span id="n" x-text="t"></span>'
+            .'<div role="dialog" id="a" aria-labelledby="n"></div>'
+            .'<div role="dialog" id="b" x-bind:aria-label="t"></div>'
+            .'<iframe id="c" :title="t"></iframe>'
+            .'<div role="dialog" id="d"><h2 x-text="t"></h2></div>'
+            .'<table id="e"><caption x-text="t"></caption></table>'
+            .'</body></html>');
+        $byId = $doc->elementsById();
+
+        $this->assertTrue(AccessibleName::isAuthoredDynamic($byId['a'], $doc));
+        $this->assertTrue(AccessibleName::isAuthoredDynamic($byId['b'], $doc));
+        $this->assertTrue(AccessibleName::isAuthoredDynamic($byId['c'], $doc));
+        $this->assertFalse(AccessibleName::isAuthoredDynamic($byId['d'], $doc), 'content does not give an authored name');
+        $this->assertTrue(AccessibleName::isDynamic($byId['d'], $doc));
+        $this->assertFalse(AccessibleName::isAuthoredDynamic($byId['e'], $doc), 'a caption does not give an authored name');
+    }
 }

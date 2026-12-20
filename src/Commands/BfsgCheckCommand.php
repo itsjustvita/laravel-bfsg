@@ -119,7 +119,7 @@ class BfsgCheckCommand extends Command
             $this->status($this->trans('cli.checking', ['url' => UrlFetcher::redact($url)]));
             [$html, $url] = $this->option('browser') ? $this->render($browser, $url) : $this->fetch($fetcher, $url);
 
-            $result = $registry->analyze($html, ['url' => $url, 'locale' => $this->locale, 'fragment' => false]);
+            $result = $registry->analyze($html, ['url' => $url, 'locale' => $this->locale, 'fragment' => false, 'rendered' => (bool) $this->option('browser')]);
             $report = new ReportGenerator($result, $this->locale);
 
             $this->emit($report, $format);

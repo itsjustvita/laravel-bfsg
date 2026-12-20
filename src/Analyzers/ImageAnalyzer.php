@@ -29,13 +29,13 @@ class ImageAnalyzer extends BaseAnalyzer
         }
 
         foreach ($this->queryVisible('//input[@type]') as $input) {
-            if (Element::enumAttr($input, 'type') === 'image' && ! $input->hasAttribute('alt') && $this->authoredName($input) === '') {
+            if (Element::enumAttr($input, 'type') === 'image' && $this->attributeMissing($input, 'alt') && $this->authoredNameMissing($input)) {
                 $this->report('missing_alt', Severity::Error, '1.1.1', $input, ['src' => $input->getAttribute('src')]);
             }
         }
 
         foreach ($this->queryVisible('//area[@href]') as $area) {
-            if ($this->name($area) === '') {
+            if ($this->nameMissing($area)) {
                 $this->report('area_missing_alt', Severity::Error, '1.1.1', $area, ['href' => $area->getAttribute('href')]);
             }
         }
@@ -54,7 +54,8 @@ class ImageAnalyzer extends BaseAnalyzer
         }
 
         if (! $img->hasAttribute('alt')) {
-            if ($this->name($img) === '') {
+            // A bound alt is present with an unknown value: there is nothing to judge.
+            if ($this->attributeMissing($img, 'alt') && $this->nameMissing($img)) {
                 $this->report('missing_alt', Severity::Error, '1.1.1', $img, ['src' => $src]);
             }
 
@@ -80,13 +81,13 @@ class ImageAnalyzer extends BaseAnalyzer
 
     protected function checkSvg(DOMElement $svg): void
     {
-        if ($this->isPresentational($svg) || $this->name($svg) !== '') {
+        if ($this->isPresentational($svg) || ! $this->nameMissing($svg)) {
             return;
         }
 
         $control = $this->closestControl($svg);
 
-        if ($control !== null && $this->name($control) !== '') {
+        if ($control !== null && ! $this->nameMissing($control)) {
             return;
         }
 
@@ -102,7 +103,7 @@ class ImageAnalyzer extends BaseAnalyzer
     {
         $control = $this->closestControl($element);
 
-        return $control !== null && $this->name($control) !== '';
+        return $control !== null && ! $this->nameMissing($control);
     }
 
     protected function insideCaptionedFigure(DOMElement $element): bool

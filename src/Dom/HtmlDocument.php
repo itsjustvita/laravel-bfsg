@@ -53,28 +53,36 @@ final class HtmlDocument
     /** @var array<string, list<DOMElement>>|null */
     private ?array $labelsByFor = null;
 
+    /** @var array<string, ?DOMElement>|null scope key => the scope holding a label that binds `for` (kept, so its object id stays unique) */
+    private ?array $labelBindingForScopes = null;
+
     private function __construct(
         private DOMDocument $dom,
         private bool $fragment,
         private bool $empty,
         /** @var list<string> */
         private array $warnings = [],
+        private bool $rendered = false,
     ) {}
 
     /**
-     * @param  array{fragment?: ?bool, ignoredSelectors?: list<string>}  $options
+     * `rendered`: the HTML is the DOM a browser produced after running the page's scripts (bfsg:check --browser), so
+     * attributes and text that Alpine, Vue or Livewire bind are already evaluated (isRendered()).
+     *
+     * @param  array{fragment?: ?bool, ignoredSelectors?: list<string>, rendered?: bool}  $options
      */
     public static function fromHtml(string $html, array $options = []): self
     {
         $dom = new DOMDocument;
         $bounded = strlen($html) <= self::MAX_HUGE_PARSE_BYTES;
+        $rendered = (bool) ($options['rendered'] ?? false);
 
         if (str_starts_with($html, "\xEF\xBB\xBF")) {
             $html = substr($html, 3);
         }
 
         if (trim($html) === '') {
-            return new self($dom, false, true);
+            return new self($dom, false, true, rendered: $rendered);
         }
 
         $fragment = $options['fragment'] ?? ! (self::startsLikeDocument($html) || preg_match('/<html[\s>]/i', $html) === 1);
@@ -106,7 +114,7 @@ final class HtmlDocument
             self::removeEncodingHint($dom);
         }
 
-        $document = new self($dom, $fragment, false, $warnings);
+        $document = new self($dom, $fragment, false, $warnings, $rendered);
 
         // Before flattening, so ignored elements below the cap are removed too; both detach deepest first.
         if (! empty($options['ignoredSelectors'])) {
@@ -180,6 +188,12 @@ final class HtmlDocument
         return $this->empty;
     }
 
+    /** Rendered by a browser: bindings are evaluated, the DOM is the truth (fromHtml() option `rendered`, default false). */
+    public function isRendered(): bool
+    {
+        return $this->rendered;
+    }
+
     public function root(): ?DOMElement
     {
         return $this->dom->documentElement;
@@ -241,6 +255,44 @@ final class HtmlDocument
         }
 
         return $this->labelsByFor[$id] ?? [];
+    }
+
+    /**
+     * Whether a `<label>` that binds `for` (Element::binds()) sits in the Alpine scope of $element: its nearest
+     * ancestor-or-self with x-data or x-id, or the document when there is none. The scopes are collected in one pass
+     * over the labels, once per document; a lookup walks the ancestors of $element only.
+     */
+    public function scopeHasLabelBindingFor(DOMElement $element): bool
+    {
+        if ($this->labelBindingForScopes === null) {
+            $this->labelBindingForScopes = [];
+
+            foreach ($this->query('//label') as $label) {
+                if (Element::binds($label, 'for')) {
+                    $scope = self::bindingScope($label);
+                    $this->labelBindingForScopes[self::scopeKey($scope)] = $scope;
+                }
+            }
+        }
+
+        return array_key_exists(self::scopeKey(self::bindingScope($element)), $this->labelBindingForScopes);
+    }
+
+    /** The nearest ancestor-or-self with x-data or x-id; null for the document. */
+    private static function bindingScope(DOMElement $element): ?DOMElement
+    {
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            if ($node->hasAttribute('x-data') || $node->hasAttribute('x-id')) {
+                return $node;
+            }
+        }
+
+        return null;
+    }
+
+    private static function scopeKey(?DOMElement $scope): string
+    {
+        return $scope === null ? 'document' : '#'.spl_object_id($scope);
     }
 
     /** @return array<string, int> id => number of occurrences (only ids that occur more than once) */
@@ -605,6 +657,7 @@ final class HtmlDocument
         $this->byId = null;
         $this->duplicateIds = [];
         $this->labelsByFor = null;
+        $this->labelBindingForScopes = null;
         $this->cssParser = null;
 
         return count($victims);

@@ -87,7 +87,7 @@ class AriaAnalyzer extends BaseAnalyzer
         }
 
         foreach (Roles::requiredStates($role) as $state) {
-            if (! $element->hasAttribute($state) && ! $this->providesStateNatively($element)) {
+            if ($this->attributeMissing($element, $state) && ! $this->providesStateNatively($element)) {
                 $this->report('missing_required_state', Severity::Error, '4.1.2', $element, ['role' => $role, 'attribute' => $state]);
 
                 break;

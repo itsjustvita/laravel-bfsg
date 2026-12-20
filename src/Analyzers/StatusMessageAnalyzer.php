@@ -62,7 +62,8 @@ class StatusMessageAnalyzer extends BaseAnalyzer
         for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
             $role = Roles::of($node);
 
-            if (($role !== null && Roles::isLive($role)) || in_array(Element::enumAttr($node, 'aria-live'), ['polite', 'assertive'], true)) {
+            if (($role !== null && Roles::isLive($role)) || in_array(Element::enumAttr($node, 'aria-live'), ['polite', 'assertive'], true)
+                || $this->valueIsBound($node, 'aria-live')) {
                 return true;
             }
         }

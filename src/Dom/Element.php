@@ -15,6 +15,18 @@ final class Element
 
     private const INTERACTIVE_TAGS = ['button', 'select', 'textarea', 'summary', 'iframe'];
 
+    /** Prefixes of an attribute binding: Alpine's shorthand (Vue's too) and the long forms of Alpine and Vue. */
+    private const BINDING_PREFIXES = [':', 'x-bind:', 'v-bind:'];
+
+    /** Argument-less spread bindings: they may set any attribute. */
+    private const SPREAD_BINDINGS = ['x-bind', 'v-bind'];
+
+    /** Directives that set an element's text or markup in the browser. */
+    private const CONTENT_BINDINGS = ['x-text', 'x-html', 'v-text', 'v-html', 'wire:text'];
+
+    /** Directives of a `template` child that renders its content into the parent. */
+    private const TEMPLATE_DIRECTIVES = ['x-for', 'x-if', 'v-for', 'v-if'];
+
     public static function tag(DOMElement $element): string
     {
         return strtolower($element->nodeName);
@@ -84,16 +96,18 @@ final class Element
     public static function isNotRendered(DOMElement $element): bool
     {
         for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
-            if (in_array(self::tag($node), self::HIDDEN_CONTAINERS, true) || $node->hasAttribute('hidden')) {
-                return true;
-            }
-
-            if (preg_match(self::HIDDEN_STYLE, strtolower($node->getAttribute('style'))) === 1) {
+            if (in_array(self::tag($node), self::HIDDEN_CONTAINERS, true) || self::hidesItself($node)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** The element itself carries the hidden attribute or an inline display:none / visibility:hidden declaration. */
+    public static function hidesItself(DOMElement $element): bool
+    {
+        return $element->hasAttribute('hidden') || preg_match(self::HIDDEN_STYLE, strtolower($element->getAttribute('style'))) === 1;
     }
 
     /** Not rendered, or removed from the accessibility tree by aria-hidden="true" on self or an ancestor. */
@@ -138,6 +152,86 @@ final class Element
     public static function attr(DOMElement $element, string $name): ?string
     {
         return $element->hasAttribute($name) ? $element->getAttribute($name) : null;
+    }
+
+    /**
+     * Whether Alpine or Vue sets $attribute in the browser: an attribute named `:A`, `x-bind:A` or `v-bind:A`, each
+     * optionally followed by `.modifier` parts, or an argument-less spread binding (`x-bind`, `v-bind`), which may set
+     * any attribute. Names are compared as the DOM returns them, lower-cased; colon names are never looked up through a
+     * namespace, which libxml 2.9 and 2.15 resolve differently.
+     */
+    public static function binds(DOMElement $element, string $attribute): bool
+    {
+        $attribute = strtolower($attribute);
+
+        foreach ($element->attributes as $node) {
+            $name = strtolower($node->nodeName);
+
+            if (in_array($name, self::SPREAD_BINDINGS, true)) {
+                return true;
+            }
+
+            foreach (self::BINDING_PREFIXES as $prefix) {
+                if (str_starts_with($name, $prefix)) {
+                    $bound = substr($name, strlen($prefix));
+
+                    if ($bound === $attribute || str_starts_with($bound, $attribute.'.')) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a script fills the element's content in the browser: it carries x-text, x-html, v-text, v-html or
+     * wire:text, or a `template` child with x-for, x-if, v-for or v-if renders into it.
+     */
+    public static function hasBoundContent(DOMElement $element): bool
+    {
+        if (self::bindsContent($element)) {
+            return true;
+        }
+
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && self::isRenderingTemplate($child)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** x-text, x-html, v-text, v-html or wire:text: a script sets the element's text or markup. */
+    public static function bindsContent(DOMElement $element): bool
+    {
+        return self::hasAnyAttribute($element, self::CONTENT_BINDINGS);
+    }
+
+    /** A `template` with x-for, x-if, v-for or v-if: a script renders its content into the template's parent. */
+    public static function isRenderingTemplate(DOMElement $element): bool
+    {
+        return self::tag($element) === 'template' && self::hasAnyAttribute($element, self::TEMPLATE_DIRECTIVES);
+    }
+
+    /** The element has the static attribute or binds it (binds()). */
+    public static function declares(DOMElement $element, string $attribute): bool
+    {
+        return $element->hasAttribute($attribute) || self::binds($element, $attribute);
+    }
+
+    /** @param  list<string>  $names  lower-case attribute names, compared with the names the DOM returns */
+    private static function hasAnyAttribute(DOMElement $element, array $names): bool
+    {
+        foreach ($element->attributes as $attribute) {
+            if (in_array(strtolower($attribute->nodeName), $names, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return list<string> role tokens as written, lower-cased */

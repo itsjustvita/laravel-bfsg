@@ -58,7 +58,9 @@ class LinkAnalyzer extends BaseAnalyzer
         $name = $this->name($link);
 
         if ($name === '') {
-            $this->report('missing_name', Severity::Error, '2.4.4', $link, ['href' => $href], related: ['4.1.2']);
+            if ($this->nameMissing($link)) {
+                $this->report('missing_name', Severity::Error, '2.4.4', $link, ['href' => $href], related: ['4.1.2']);
+            }
         } else {
             $this->checkPurpose($link, $name, $href);
         }

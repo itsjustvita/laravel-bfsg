@@ -64,8 +64,8 @@ class TableAnalyzer extends BaseAnalyzer
         $rows = $this->own($table, './/tr');
         $headers = $this->own($table, './/th');
         $cells = [...$headers, ...$this->own($table, './/td')];
-        $hasScope = array_filter($cells, fn (DOMElement $cell) => $cell->hasAttribute('scope')) !== [];
-        $hasHeadersAttr = array_filter($cells, fn (DOMElement $cell) => $cell->hasAttribute('headers')) !== [];
+        $hasScope = array_filter($cells, fn (DOMElement $cell) => ! $this->attributeMissing($cell, 'scope')) !== [];
+        $hasHeadersAttr = array_filter($cells, fn (DOMElement $cell) => ! $this->attributeMissing($cell, 'headers')) !== [];
 
         if (count($rows) >= 2 && $headers === [] && ! $hasScope && ! $hasHeadersAttr) {
             $this->report('missing_headers', Severity::Error, '1.3.1', $table);
@@ -82,7 +82,7 @@ class TableAnalyzer extends BaseAnalyzer
 
             if ($cell->hasAttribute('scope') && ! in_array($scope, self::VALID_SCOPES, true)) {
                 $this->report('invalid_scope', Severity::Error, '1.3.1', $cell, ['value' => $cell->getAttribute('scope')]);
-            } elseif ($complex && ! $hasHeadersAttr && Element::tag($cell) === 'th' && ! $cell->hasAttribute('scope') && trim($cell->getAttribute('id')) === '') {
+            } elseif ($complex && ! $hasHeadersAttr && Element::tag($cell) === 'th' && $this->attributeMissing($cell, 'scope') && trim($cell->getAttribute('id')) === '') {
                 $this->report('th_missing_scope', Severity::Warning, '1.3.1', $cell, ['content' => Text::truncate($this->name($cell), self::MAX_CONTENT)]);
             }
 
@@ -102,7 +102,7 @@ class TableAnalyzer extends BaseAnalyzer
 
     protected function hasCaption(DOMElement $table): bool
     {
-        if ($this->own($table, './caption') !== [] || $this->authoredName($table) !== '') {
+        if ($this->own($table, './caption') !== [] || ! $this->authoredNameMissing($table)) {
             return true;
         }
 

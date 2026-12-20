@@ -40,6 +40,43 @@ class HtmlDocumentTest extends TestCase
         $this->assertSame('html', $doc->root()->nodeName);
     }
 
+    public function test_a_document_is_rendered_only_when_the_option_says_so(): void
+    {
+        $this->assertFalse(HtmlDocument::fromHtml('<p>x</p>')->isRendered());
+        $this->assertFalse(HtmlDocument::fromHtml('<p>x</p>', ['rendered' => false])->isRendered());
+        $this->assertTrue(HtmlDocument::fromHtml('<p>x</p>', ['rendered' => true])->isRendered());
+        $this->assertTrue(HtmlDocument::fromHtml('<!DOCTYPE html><html><body><p>x</p></body></html>', ['rendered' => true])->isRendered());
+        $this->assertTrue(HtmlDocument::fromHtml(' ', ['rendered' => true])->isRendered());
+    }
+
+    public function test_scope_has_label_binding_for_looks_at_the_nearest_x_data_or_x_id_scope(): void
+    {
+        $doc = HtmlDocument::fromHtml('<html><body>'
+            .'<div x-id="[\'a\']" id="s1"><label x-bind:for="$id(\'a\')">A</label><p><input id="in1"></p></div>'
+            .'<div x-data="{}" id="s2"><input id="in2"><div x-data="{}"><input id="in3"></div></div>'
+            .'<div x-data="{}"><label :for="b">B</label><div x-data="{}" id="s4"><input id="in4"><label for="c">C</label></div></div>'
+            .'<input id="in5"><input x-data="{}" id="in6">'
+            .'</body></html>');
+        $byId = $doc->elementsById();
+
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['in1']), 'x-id scope with a label that binds for');
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['s1']), 'the scope element itself');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in2']), 'x-data scope without one');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in3']));
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in4']), 'the label is in the enclosing scope, not the nearest');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in5']), 'no label binds for in the document scope');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in6']), 'the control is its own scope');
+
+        $document = HtmlDocument::fromHtml('<body><label :for="x" class="gone">A</label><input id="i"></body>');
+        $input = $document->elementsById()['i'];
+
+        $this->assertTrue($document->scopeHasLabelBindingFor($input), 'the document is the scope');
+
+        $document->removeMatching(['.gone']);
+
+        $this->assertFalse($document->scopeHasLabelBindingFor($input), 'the lookup is rebuilt after elements are removed');
+    }
+
     public function test_blank_input_yields_empty_document(): void
     {
         $doc = HtmlDocument::fromHtml("  \n ");

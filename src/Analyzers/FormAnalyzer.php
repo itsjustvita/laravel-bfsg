@@ -52,14 +52,17 @@ class FormAnalyzer extends BaseAnalyzer
         $name = $this->name($control);
 
         if ($name === '') {
-            $this->report(
-                'control_missing_label',
-                Severity::Error,
-                '4.1.2',
-                $control,
-                ['name' => $this->controlName($control), 'type' => $type],
-                related: ['1.3.1', '3.3.2'],
-            );
+            // A name a binding supplies is unknown: neither missing nor open to the required-marker check.
+            if ($this->nameMissing($control)) {
+                $this->report(
+                    'control_missing_label',
+                    Severity::Error,
+                    '4.1.2',
+                    $control,
+                    ['name' => $this->controlName($control), 'type' => $type],
+                    related: ['1.3.1', '3.3.2'],
+                );
+            }
 
             return;
         }
@@ -79,7 +82,7 @@ class FormAnalyzer extends BaseAnalyzer
             default => Roles::effective($element) === 'button' && ! ($tag === 'a' && $element->hasAttribute('href')),
         };
 
-        if ($isButton && $this->name($element) === '') {
+        if ($isButton && $this->nameMissing($element)) {
             $this->report('button_missing_name', Severity::Error, '4.1.2', $element, ['tag' => $tag]);
         }
     }
@@ -110,11 +113,11 @@ class FormAnalyzer extends BaseAnalyzer
     protected function hasGroupLabel(DOMElement $radio): bool
     {
         for ($node = $radio->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
-            if (Element::tag($node) === 'fieldset' && $this->name($node) !== '') {
+            if (Element::tag($node) === 'fieldset' && ! $this->nameMissing($node)) {
                 return true;
             }
 
-            if (in_array(Roles::effective($node), ['radiogroup', 'group'], true) && $this->authoredName($node) !== '') {
+            if (in_array(Roles::effective($node), ['radiogroup', 'group'], true) && ! $this->authoredNameMissing($node)) {
                 return true;
             }
         }

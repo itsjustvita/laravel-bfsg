@@ -674,6 +674,23 @@ class CommandsTest extends TestCase
         Http::assertNothingSent();
     }
 
+    // D1: the browser has evaluated the bindings, so a bound attribute that is still in the rendered DOM is not a name.
+    public function test_browser_mode_analyses_a_rendered_document(): void
+    {
+        $page = self::page('<button :aria-label="x"><svg aria-hidden="true"></svg></button>');
+        Process::fake(fn (PendingProcess $process) => Process::result(($process->command[1] ?? '') === '-e' ? '' : $page));
+        $this->fakeSite($page);
+        $keys = fn (CapturedOutput $output) => array_column(json_decode($output->stdout(), true, flags: JSON_THROW_ON_ERROR)['violations']['forms'] ?? [], 'key');
+
+        [$rendered, $renderedOutput] = $this->check(['url' => 'https://spa.example.com/', '--browser' => true, '--format' => 'json']);
+        [$fetched, $fetchedOutput] = $this->check(['url' => 'http://example.com/page', '--format' => 'json']);
+
+        $this->assertSame(1, $rendered, $renderedOutput->stderr());
+        $this->assertSame(['forms.button_missing_name'], $keys($renderedOutput));
+        $this->assertSame(0, $fetched, $fetchedOutput->stderr());
+        $this->assertSame([], $keys($fetchedOutput));
+    }
+
     public function test_browser_mode_inlines_stylesheets_unless_no_inline_css(): void
     {
         $scripts = [];
