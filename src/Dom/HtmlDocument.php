@@ -59,6 +59,9 @@ final class HtmlDocument
     /** @var array<int, array{0: DOMNode, 1: array<int, int>, 2: list<DOMElement>}> parent object id => [the parent, child object id => 1-based index among its same-name siblings, the children]; parent and children are kept so no object id can be reused while the entry lives */
     private array $siblingIndexes = [];
 
+    /** @var array<int, array{0: DOMElement, 1: DOMElement}>|null named element object id => [the element, the ui-label or ui-legend that names it]; both are kept, so no object id can be reused while the entry lives */
+    private ?array $fluxNames = null;
+
     private function __construct(
         private DOMDocument $dom,
         private bool $fragment,
@@ -290,6 +293,129 @@ final class HtmlDocument
         }
 
         return array_key_exists(self::scopeKey(self::bindingScope($element)), $this->labelBindingForScopes);
+    }
+
+    /**
+     * Flux (D3): in a document that is not rendered, the `ui-label` or `ui-legend` whose id Flux's script
+     * (flux-lite.min.js) writes into the aria-labelledby of $element in the browser; null when there is none, and in a
+     * rendered document (Flux has run there). A `ui-field` names its control (fluxField()) with its first `ui-label`,
+     * unless the control has aria-labelledby, static or bound; a Flux control whose first element child is a button
+     * passes the name on to that button (ui-field.elOrButton()). A `ui-legend` names its closest fieldset, unless that
+     * has aria-labelledby, static or bound; each legend overwrites the attribute, so the last one wins. Built once per
+     * document: one query, one walk per field that does not enter nested fields, one ancestor walk per legend.
+     *
+     * @internal used by AccessibleName, not part of the public API
+     */
+    public function fluxLabelFor(DOMElement $element): ?DOMElement
+    {
+        if ($this->rendered) {
+            return null;
+        }
+
+        if ($this->fluxNames === null) {
+            $this->fluxNames = [];
+
+            foreach ($this->query('//ui-field|//ui-legend') as $flux) {
+                // $owner: the element whose own aria-labelledby keeps Flux's out (the control, or the fieldset).
+                if (Element::tag($flux) === 'ui-field') {
+                    [$owner, $label] = self::fluxField($flux);
+                    $named = $owner === null ? null : self::fluxNamedElement($owner);
+                } else {
+                    $owner = $named = self::fluxFieldset($flux);
+                    $label = $flux;
+                }
+
+                if ($owner !== null && $named !== null && $label !== null && ! Element::declares($owner, 'aria-labelledby')) {
+                    $this->fluxNames[spl_object_id($named)] = [$named, $label];
+                }
+            }
+        }
+
+        $entry = $this->fluxNames[spl_object_id($element)] ?? null;
+
+        return $entry !== null && $entry[0] === $element ? $entry[1] : null;
+    }
+
+    /**
+     * The control and the label of a `ui-field`. ui-field.fieldWalker() visits its subtree in tree order without
+     * entering a nested ui-field or the children of a ui-editor; isControl() takes the first input (of any type),
+     * textarea or select, or Flux control element: a `ui-*` element with data-flux-control stands for an instance of
+     * Flux's control class. The label is the first `ui-label` whose closest ui-field this is (one inside a ui-editor
+     * too). Template and noscript content is not in the browser's DOM. The walk stops once both are found.
+     *
+     * @return array{0: ?DOMElement, 1: ?DOMElement}
+     */
+    private static function fluxField(DOMElement $field): array
+    {
+        $control = null;
+        $label = null;
+        /** @var list<array{0: DOMElement, 1: bool}> $stack elements still to visit, the next one last, and whether they sit in a ui-editor */
+        $stack = [];
+        self::pushChildren($stack, $field, false);
+
+        while ($stack !== [] && ($control === null || $label === null)) {
+            [$element, $inEditor] = array_pop($stack);
+            $tag = Element::tag($element);
+
+            if ($tag === 'ui-field' || $tag === 'template' || $tag === 'noscript') {
+                continue;
+            }
+
+            if ($tag === 'ui-label') {
+                $label ??= $element;
+            } elseif ($control === null && ! $inEditor && (in_array($tag, ['input', 'textarea', 'select'], true)
+                || (str_starts_with($tag, 'ui-') && $element->hasAttribute('data-flux-control')))) {
+                $control = $element;
+            }
+
+            self::pushChildren($stack, $element, $inEditor || $tag === 'ui-editor');
+        }
+
+        return [$control, $label];
+    }
+
+    /** @param  list<array{0: DOMElement, 1: bool}>  $stack */
+    private static function pushChildren(array &$stack, DOMElement $parent, bool $inEditor): void
+    {
+        for ($child = $parent->lastChild; $child !== null; $child = $child->previousSibling) {
+            if ($child instanceof DOMElement) {
+                $stack[] = [$child, $inEditor];
+            }
+        }
+    }
+
+    /** ui-field.elOrButton(): a Flux element whose first element child is a button gets the label on that button. */
+    private static function fluxNamedElement(DOMElement $control): DOMElement
+    {
+        if (! str_starts_with(Element::tag($control), 'ui-')) {
+            return $control;
+        }
+
+        for ($child = $control->firstChild; $child !== null; $child = $child->nextSibling) {
+            if ($child instanceof DOMElement) {
+                return Element::tag($child) === 'button' ? $child : $control;
+            }
+        }
+
+        return $control;
+    }
+
+    /** ui-legend: its closest fieldset ancestor; null when there is none or the legend is template or noscript content. */
+    private static function fluxFieldset(DOMElement $legend): ?DOMElement
+    {
+        for ($node = $legend->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+            $tag = Element::tag($node);
+
+            if ($tag === 'fieldset') {
+                return $node;
+            }
+
+            if ($tag === 'template' || $tag === 'noscript') {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /** The nearest ancestor-or-self with x-data or x-id; null for the document. */
@@ -673,6 +799,7 @@ final class HtmlDocument
         $this->labelsByFor = null;
         $this->labelBindingForScopes = null;
         $this->siblingIndexes = [];
+        $this->fluxNames = null;
         $this->cssParser = null;
 
         return count($victims);

@@ -11,7 +11,7 @@ use ItsJustVita\LaravelBfsg\Violation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 
-/** D2: AccessibleName::isDynamic() and the per-document lookup of labels that bind `for` stay linear. */
+/** D2: AccessibleName::isDynamic() and the per-document lookup of labels that bind `for` stay linear; D3: so does the Flux field lookup. */
 class BindingsPerformanceTest extends TestCase
 {
     private const PAIRS = 20000;
@@ -98,5 +98,30 @@ class BindingsPerformanceTest extends TestCase
         $this->assertSame(['forms.button_missing_name'], self::keys($violations));
         // Each of the 120 nameless buttons still reads its whole subtree (twice: the name and isDynamic()), about 0.5 s here.
         $this->assertLessThan(PerformanceBudget::seconds(2.0), $elapsed, sprintf('forms took %.2f s for 120 nested nameless buttons', $elapsed));
+    }
+
+    /** @return array<string, array{0: string}> Flux fields (D3) */
+    public static function fluxFields(): array
+    {
+        return [
+            '5 000 fields' => [str_repeat('<ui-field><ui-label>Email</ui-label><input type="email"></ui-field>', 5000)],
+            // Each field holds the next one before its own input: a walk that entered the nested fields would cost O(fields × depth).
+            '200 nested fields' => [str_repeat('<ui-field><ui-label>Level</ui-label>'.str_repeat('<span></span>', 100), 200).str_repeat('<input type="text"></ui-field>', 200)],
+        ];
+    }
+
+    // The field → control and label association is built once per document, one walk per field that skips nested fields.
+    #[Group('performance')]
+    #[DataProvider('fluxFields')]
+    public function test_many_flux_fields_stay_in_budget(string $fields): void
+    {
+        $document = self::page('<form>'.$fields.'</form>');
+
+        $start = microtime(true);
+        $violations = (new FormAnalyzer)->analyze($document);
+        $elapsed = microtime(true) - $start;
+
+        $this->assertSame([], self::keys($violations));
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('forms took %.2f s for the Flux fields', $elapsed));
     }
 }

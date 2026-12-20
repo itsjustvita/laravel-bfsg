@@ -290,4 +290,96 @@ class AccessibleNameTest extends TestCase
         $this->assertTrue(AccessibleName::isDynamic($byId['d'], $doc));
         $this->assertFalse(AccessibleName::isAuthoredDynamic($byId['e'], $doc), 'a caption does not give an authored name');
     }
+
+    // Flux (finding A2, D3): in server HTML a ui-label names the control of its ui-field, as Flux's script does with aria-labelledby.
+
+    public function test_flux_label_names_textarea_select_and_ui_controls(): void
+    {
+        $this->assertSame('Message', $this->nameOf('<ui-field><ui-label>Message</ui-label><textarea data-t></textarea></ui-field>'));
+        $this->assertSame('Country', $this->nameOf('<ui-field><ui-label>Country</ui-label><div><select data-t><option>DE</option></select></div></ui-field>'));
+        $this->assertSame('Role', $this->nameOf('<ui-field><ui-label>Role</ui-label><ui-select data-t data-flux-control><ui-options></ui-options></ui-select></ui-field>'));
+        $this->assertSame('Remember me', $this->nameOf('<ui-field variant="inline"><ui-checkbox data-t data-flux-control></ui-checkbox><ui-label>Remember me</ui-label></ui-field>'), 'the label may follow the control');
+        $this->assertSame('Email', $this->nameOf('<ui-field><ui-label>Email</ui-label><div data-flux-control></div><input data-t type="email"></ui-field>'), 'data-flux-control marks only ui-* elements');
+        $this->assertSame('Street', $this->nameOf('<ui-field><ui-field><ui-label>Inner</ui-label><input></ui-field><ui-label>Street</ui-label><input data-t></ui-field>'), 'a nested field keeps its label and control');
+    }
+
+    public function test_flux_label_wins_over_aria_label_like_aria_labelledby(): void
+    {
+        $this->assertSame('Email address', $this->nameOf('<ui-field><ui-label>Email address</ui-label><input data-t type="email" aria-label="Mail" title="E-Mail"></ui-field>'));
+        $this->assertSame('Email address', $this->nameOf('<ui-field><ui-label>Email address</ui-label><label for="e">E-Mail</label><input data-t id="e"></ui-field>'));
+    }
+
+    public function test_own_aria_labelledby_wins_over_the_flux_label(): void
+    {
+        $this->assertSame('Own', $this->nameOf('<span id="o">Own</span><ui-field><ui-label>Flux</ui-label><input data-t aria-labelledby="o"></ui-field>'));
+        $this->assertSame('Mail', $this->nameOf('<ui-field><ui-label>Flux</ui-label><input data-t aria-labelledby="missing" aria-label="Mail"></ui-field>'), 'Flux leaves any aria-labelledby alone');
+        $this->assertSame('Mail', $this->nameOf('<ui-field><ui-label>Flux</ui-label><input data-t :aria-labelledby="ref" aria-label="Mail"></ui-field>'), 'a bound one too');
+        $this->assertTrue($this->dynamic('<ui-field><ui-label>Flux</ui-label><input data-t x-bind:aria-labelledby="ref"></ui-field>'));
+    }
+
+    public function test_the_first_flux_label_names_the_control_and_an_empty_one_falls_through(): void
+    {
+        $this->assertSame('First', $this->nameOf('<ui-field><ui-label>First</ui-label><input data-t><ui-label>Second</ui-label></ui-field>'));
+        $this->assertSame('Mail', $this->nameOf('<ui-field><ui-label> </ui-label><input data-t aria-label="Mail"></ui-field>'));
+        $this->assertSame('E-Mail', $this->nameOf('<ui-field><ui-label><span hidden></span></ui-label><label for="e">E-Mail</label><input data-t id="e"></ui-field>'));
+    }
+
+    // Flux reads its label like an aria-labelledby reference: it hides the ui-label, whose hidden content then counts.
+    public function test_flux_label_text_is_read_like_a_labelledby_reference(): void
+    {
+        $this->assertSame('Email Required', $this->nameOf('<ui-field><ui-label>Email <span aria-hidden="true">Required</span></ui-label><input data-t type="email"></ui-field>'));
+        $this->assertSame('Search the site', $this->nameOf('<ui-field><ui-label aria-label="Search the site">Search</ui-label><input data-t type="search"></ui-field>'));
+    }
+
+    public function test_flux_label_names_the_first_child_button_of_a_flux_control(): void
+    {
+        $doc = HtmlDocument::fromHtml('<html><body><ui-field><ui-label>Country</ui-label>'
+            .'<ui-select id="s" data-flux-control> <button id="b" type="button"><ui-selected></ui-selected></button><ui-options></ui-options></ui-select></ui-field></body></html>');
+        $byId = $doc->elementsById();
+
+        $this->assertSame('Country', AccessibleName::of($byId['b'], $doc));
+        $this->assertSame('', AccessibleName::of($byId['s'], $doc), 'the control itself gets nothing');
+    }
+
+    public function test_flux_legend_names_its_fieldset(): void
+    {
+        $doc = HtmlDocument::fromHtml('<html><body><span id="o">Delivery</span>'
+            .'<fieldset id="a"><ui-legend>Shipping</ui-legend><input type="radio" name="s"></fieldset>'
+            .'<fieldset id="b"><legend>Native</legend><ui-legend>Flux</ui-legend></fieldset>'
+            .'<fieldset id="c"><ui-legend>First</ui-legend><div><ui-legend>Last</ui-legend></div></fieldset>'
+            .'<fieldset id="d" aria-labelledby="o"><ui-legend>Shipping</ui-legend></fieldset>'
+            .'<fieldset id="e"><fieldset><ui-legend>Inner</ui-legend></fieldset></fieldset>'
+            .'</body></html>');
+        $byId = $doc->elementsById();
+
+        $this->assertSame('Shipping', AccessibleName::of($byId['a'], $doc));
+        $this->assertSame('Shipping', AccessibleName::authored($byId['a'], $doc), 'Flux writes aria-labelledby');
+        $this->assertSame('Flux', AccessibleName::of($byId['b'], $doc), 'aria-labelledby comes before the legend element');
+        $this->assertSame('Last', AccessibleName::of($byId['c'], $doc), 'each ui-legend overwrites the attribute: the last one wins');
+        $this->assertSame('Delivery', AccessibleName::of($byId['d'], $doc), 'the fieldset\'s own aria-labelledby is kept');
+        $this->assertSame('', AccessibleName::of($byId['e'], $doc), 'a legend names its closest fieldset only');
+    }
+
+    public function test_dynamic_when_a_flux_label_or_legend_has_bound_content(): void
+    {
+        $this->assertTrue($this->dynamic('<ui-field><ui-label x-text="label"></ui-label><input data-t></ui-field>'));
+        $this->assertTrue($this->dynamic('<ui-field><ui-label><span :aria-label="t"></span></ui-label><input data-t></ui-field>'));
+        $this->assertTrue($this->dynamic('<fieldset data-t><ui-legend wire:text="legend"></ui-legend></fieldset>'));
+        $this->assertFalse($this->dynamic('<ui-field><ui-label x-text="label"></ui-label><input><input data-t></ui-field>'), 'the second control');
+        $this->assertFalse($this->dynamic('<div><ui-label x-text="label"></ui-label><input data-t></div>'), 'outside a field');
+
+        $doc = HtmlDocument::fromHtml('<html><body><fieldset id="f"><ui-legend x-text="t"></ui-legend></fieldset></body></html>');
+        $this->assertTrue(AccessibleName::isAuthoredDynamic($doc->elementsById()['f'], $doc));
+    }
+
+    public function test_flux_names_do_not_count_in_a_rendered_document(): void
+    {
+        $doc = HtmlDocument::fromHtml('<html><body><ui-field><ui-label>Email</ui-label><input id="i"></ui-field>'
+            .'<fieldset id="f"><ui-legend>Shipping</ui-legend></fieldset></body></html>', ['rendered' => true]);
+        $byId = $doc->elementsById();
+
+        $this->assertSame('', AccessibleName::of($byId['i'], $doc));
+        $this->assertSame('', AccessibleName::of($byId['f'], $doc));
+        $this->assertSame('', AccessibleName::authored($byId['f'], $doc));
+    }
 }

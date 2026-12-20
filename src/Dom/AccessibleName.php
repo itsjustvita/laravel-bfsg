@@ -7,7 +7,8 @@ use DOMNode;
 use DOMText;
 
 /**
- * Subset of the accessible-name computation: aria-labelledby → aria-label → native → title.
+ * Subset of the accessible-name computation: aria-labelledby → aria-label → native → title. In server HTML the Flux
+ * `ui-label` or `ui-legend` that Flux's script puts into an element's aria-labelledby counts as that reference (D3).
  */
 final class AccessibleName
 {
@@ -54,11 +55,12 @@ final class AccessibleName
     /**
      * Whether a binding (Element::binds(), Element::hasBoundContent()) could supply the name of an element whose static
      * name of() is empty: it binds aria-label, aria-labelledby or title; an element its static aria-labelledby
-     * references has bound content; it binds the attribute its native name comes from (alt, value); content that names
-     * it is bound (the element or a descendant the content walk reads; a caption, legend, figcaption or svg title); a
-     * label that names it has bound content; or it binds id while a label that binds `for` sits in its scope
-     * (HtmlDocument::scopeHasLabelBindingFor()). The walks follow those of of(), at the same cost; asked only after of()
-     * came out empty (BaseAnalyzer::nameMissing()), and a bound name never changes what of() returns.
+     * references, or the Flux label or legend that names it, has bound content; it binds the attribute its native name
+     * comes from (alt, value); content that names it is bound (the element or a descendant the content walk reads; a
+     * caption, legend, figcaption or svg title); a label that names it has bound content; or it binds id while a label
+     * that binds `for` sits in its scope (HtmlDocument::scopeHasLabelBindingFor()). The walks follow those of of(), at
+     * the same cost; asked only after of() came out empty (BaseAnalyzer::nameMissing()), and a bound name never changes
+     * what of() returns.
      */
     public static function isDynamic(DOMElement $element, HtmlDocument $document): bool
     {
@@ -72,6 +74,12 @@ final class AccessibleName
             return true;
         }
 
+        $flux = $document->fluxLabelFor($element);
+
+        if ($flux !== null) {
+            return self::referenceIsDynamic($flux);
+        }
+
         foreach (Element::idrefs($element, 'aria-labelledby') as $id) {
             $reference = $document->elementsById()[$id] ?? null;
 
@@ -83,8 +91,18 @@ final class AccessibleName
         return false;
     }
 
+    /**
+     * accname 2B. In a document that is not rendered, the Flux label or legend whose id Flux's script writes into the
+     * element's aria-labelledby takes the place of that attribute (HtmlDocument::fluxLabelFor()).
+     */
     private static function fromLabelledBy(DOMElement $element, HtmlDocument $document): string
     {
+        $flux = $document->fluxLabelFor($element);
+
+        if ($flux !== null) {
+            return self::referenced($flux);
+        }
+
         $parts = [];
 
         foreach (Element::idrefs($element, 'aria-labelledby') as $id) {

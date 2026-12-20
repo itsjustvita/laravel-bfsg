@@ -4,8 +4,11 @@ namespace ItsJustVita\LaravelBfsg\Tests\Unit;
 
 use ItsJustVita\LaravelBfsg\Analyzers\FormAnalyzer;
 use ItsJustVita\LaravelBfsg\Contracts\Analyzer;
+use ItsJustVita\LaravelBfsg\Dom\AccessibleName;
+use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
 use ItsJustVita\LaravelBfsg\Severity;
 use ItsJustVita\LaravelBfsg\Tests\Support\AnalyzerTestCase;
+use ItsJustVita\LaravelBfsg\Violation;
 
 class FormAnalyzerTest extends AnalyzerTestCase
 {
@@ -165,5 +168,148 @@ class FormAnalyzerTest extends AnalyzerTestCase
 
         $this->assertNoViolation($violations, 'forms.control_missing_label');
         $this->assertNoViolation($violations, 'forms.button_missing_name');
+    }
+
+    /**
+     * The controls reported as forms.control_missing_label, by their name param.
+     *
+     * @param  list<Violation>  $violations
+     * @return list<string>
+     */
+    private function unlabelled(array $violations): array
+    {
+        return array_values(array_map(
+            fn (Violation $violation) => (string) $violation->params['name'],
+            array_filter($violations, fn (Violation $violation) => $violation->key === 'forms.control_missing_label'),
+        ));
+    }
+
+    // Flux (finding A2, D3) controls: they pass before and after the change.
+
+    public function test_second_control_in_a_flux_field_gets_no_name_from_the_label(): void
+    {
+        $violations = $this->analyze('<form><ui-field><ui-label>Name</ui-label><input name="first"><input name="last"></ui-field></form>');
+
+        $this->assertContains('last', $this->unlabelled($violations));
+    }
+
+    public function test_control_in_a_nested_flux_field_without_label_is_still_unlabelled(): void
+    {
+        $violations = $this->analyze('<form><ui-field><ui-label>Address</ui-label><ui-field><input type="text" name="street"></ui-field></ui-field></form>');
+
+        $this->assertSame(['street'], $this->unlabelled($violations));
+    }
+
+    public function test_ui_label_outside_a_field_names_nothing(): void
+    {
+        $html = '<form><div><ui-label>Email</ui-label><input type="email" name="email"></div>'
+            .'<ui-label>Phone</ui-label><ui-field><input type="tel" name="phone"></ui-field></form>';
+
+        $this->assertSame(['email', 'phone'], $this->unlabelled($this->analyze($html)));
+    }
+
+    public function test_flux_field_without_a_label_is_still_unlabelled(): void
+    {
+        $html = '<form><ui-field><input type="email" name="email"></ui-field>'
+            .'<ui-field><ui-description>Where the invoice goes</ui-description><input type="email" name="billing"></ui-field></form>';
+
+        $this->assertSame(['email', 'billing'], $this->unlabelled($this->analyze($html)));
+    }
+
+    // Flux's script matches the tag names ui-field and ui-label; data-flux-* attributes on other elements name nothing.
+    public function test_custom_element_wrapper_that_is_not_flux_names_nothing(): void
+    {
+        $html = '<form><my-field><my-label>Email</my-label><input name="email"></my-field>'
+            .'<div data-flux-field><span data-flux-label>Phone</span><input type="tel" name="phone" data-flux-control></div></form>';
+
+        $this->assertSame(['email', 'phone'], $this->unlabelled($this->analyze($html)));
+    }
+
+    // Flux's isControl() matches an input of any type: a hidden input that comes first takes the label, as in the browser.
+    public function test_hidden_input_first_in_a_flux_field_takes_the_label(): void
+    {
+        $violations = $this->analyze('<form><ui-field><ui-label>Email</ui-label><input type="hidden" name="_token" value="t"><input type="email" name="email"></ui-field></form>');
+
+        $this->assertSame(['email'], $this->unlabelled($violations));
+    }
+
+    public function test_flux_control_before_an_input_takes_the_label(): void
+    {
+        $violations = $this->analyze('<form><ui-field><ui-label>Country</ui-label><ui-select data-flux-control></ui-select><input type="text" name="other"></ui-field></form>');
+
+        $this->assertSame(['other'], $this->unlabelled($violations));
+    }
+
+    // Template content and the children of a ui-editor are not walked by Flux's ui-field.
+    public function test_flux_label_does_not_reach_into_templates_or_a_ui_editor(): void
+    {
+        $html = '<form><ui-field><template><ui-label>Email</ui-label></template><input type="email" name="email"></ui-field>'
+            .'<ui-field><ui-label>Notes</ui-label><ui-editor><input type="text" name="link"></ui-editor></ui-field></form>';
+
+        $this->assertSame(['email', 'link'], $this->unlabelled($this->analyze($html)));
+    }
+
+    public function test_flux_legend_names_only_its_closest_fieldset(): void
+    {
+        $radios = fn (string $name) => '<input type="radio" name="'.$name.'" aria-label="A"><input type="radio" name="'.$name.'" aria-label="B">';
+        $html = '<form><fieldset><fieldset><ui-legend>Inner</ui-legend></fieldset>'.$radios('a').'</fieldset>'
+            .'<div role="radiogroup"><ui-legend>Shipping</ui-legend>'.$radios('b').'</div>'
+            .'<ui-legend>Payment</ui-legend>'.$radios('c').'</form>';
+
+        $violations = $this->analyze($html);
+
+        $this->assertSame(['a', 'b', 'c'], array_map(fn (Violation $violation) => $violation->params['name'], $violations));
+        $this->assertViolationCount($violations, 'forms.radio_group_missing_legend', 3);
+    }
+
+    // Flux writes aria-labelledby on the first child of a ui-* control only when that child is a button.
+    public function test_only_the_first_child_button_of_a_flux_control_takes_the_label(): void
+    {
+        $html = '<form><ui-field><ui-label>Country</ui-label><ui-select data-flux-control><span></span><button type="button" id="later"></button></ui-select></ui-field>'
+            .'<ui-field><ui-label>Menu</ui-label><ui-dropdown><button type="button" id="plain"></button></ui-dropdown></ui-field></form>';
+
+        $violations = $this->analyze($html);
+
+        $this->assertHasViolation($violations, 'forms.button_missing_name', element: 'button#later');
+        $this->assertHasViolation($violations, 'forms.button_missing_name', element: 'button#plain');
+    }
+
+    /** Finding A2, repro verbatim: a Flux input as the Livewire starter kit renders it. */
+    private const FLUX_EMAIL = '<ui-field data-flux-field><ui-label data-flux-label>Email address</ui-label><div data-flux-input><input type="email" name="email" required autocomplete="email" data-flux-control wire:model="email"></div></ui-field>';
+
+    public function test_flux_field_label_names_its_first_control(): void
+    {
+        $this->assertNoViolation($this->analyze(self::FLUX_EMAIL), 'forms.control_missing_label');
+
+        $document = HtmlDocument::fromHtml(self::FLUX_EMAIL);
+        $this->assertSame('Email address', AccessibleName::of($document->query('//input')[0], $document));
+    }
+
+    public function test_flux_legend_names_its_fieldset(): void
+    {
+        $html = '<fieldset><ui-legend>Shipping</ui-legend><input type="radio" name="s" aria-label="A"><input type="radio" name="s" aria-label="B"></fieldset>';
+
+        $this->assertNoViolation($this->analyze($html), 'forms.radio_group_missing_legend');
+    }
+
+    // A named Flux control goes on to the required check; the label's aria-hidden asterisk or badge (label:badge) counts.
+    public function test_flux_label_text_counts_for_the_required_indication(): void
+    {
+        $html = '<form><ui-field><ui-label>Email</ui-label><input type="email" name="email" required></ui-field>'
+            .'<ui-field><ui-label>Name <span aria-hidden="true">*</span></ui-label><input name="name" required></ui-field>'
+            .'<ui-field><ui-label>Phone <span class="ms-1.5" aria-hidden="true">Required</span></ui-label><input type="tel" name="phone" required></ui-field></form>';
+
+        $violations = $this->analyze($html);
+
+        $this->assertSame(['name' => 'email'], $this->assertHasViolation($violations, 'forms.required_not_indicated')->params);
+        $this->assertCount(1, $violations);
+    }
+
+    // In a rendered document Flux has run: its aria-labelledby is in the DOM or the control has no name.
+    public function test_flux_label_does_not_count_in_a_rendered_document(): void
+    {
+        $violations = $this->analyze(self::FLUX_EMAIL, ['rendered' => true]);
+
+        $this->assertSame(['email'], $this->unlabelled($violations));
     }
 }

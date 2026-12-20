@@ -3,11 +3,15 @@
 namespace ItsJustVita\LaravelBfsg\Tests\Feature;
 
 use ItsJustVita\LaravelBfsg\Bfsg;
+use ItsJustVita\LaravelBfsg\Severity;
 use ItsJustVita\LaravelBfsg\Tests\TestCase;
 use ItsJustVita\LaravelBfsg\Violation;
 use PHPUnit\Framework\Attributes\DataProvider;
 
-/** Finding A1 and A19 (D1, D2): attributes and text that Alpine, Vue or Livewire bind in the browser, through Bfsg::analyze(). */
+/**
+ * Finding A1 and A19 (D1, D2): attributes and text that Alpine, Vue or Livewire bind in the browser; finding A2 (D3):
+ * the labels and legends Flux's script connects in the browser; through Bfsg::analyze().
+ */
 class BindingsTest extends TestCase
 {
     /**
@@ -321,5 +325,69 @@ class BindingsTest extends TestCase
         $this->assertFinding($this->violations($static), $key, $element);
         $this->assertNoFinding($this->violations($bound), [$key]);
         $this->assertFinding($this->violations($bound, ['rendered' => true]), $key, $element);
+    }
+
+    /**
+     * Finding A2 (D3): the login form of the Livewire starter kit (livewire/auth/login.blade.php) as Flux's Blade stubs
+     * render it: flux:input with a label (field, label, input, error), flux:checkbox with a label (an inline field with a
+     * ui-checkbox), flux:link and a flux:button with text, in a page frame with a main landmark and a heading.
+     */
+    private const STARTER_KIT_LOGIN = <<<'HTML'
+        <!DOCTYPE html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Log in - Laravel</title></head>
+        <body class="min-h-screen bg-white antialiased"><main class="flex min-h-svh flex-col items-center justify-center gap-6 p-6">
+        <h1 class="text-xl font-semibold">Log in to your account</h1>
+        <form method="POST" wire:submit="login" class="flex flex-col gap-6">
+            <ui-field class="min-w-0 block *:data-flux-label:mb-3 [&>[data-flux-label]+[data-flux-description]]:mt-0" data-flux-field>
+                <ui-label class="inline-flex items-center text-sm font-medium [:where(&)]:text-zinc-800" data-flux-label>
+                    Email address
+                </ui-label>
+                <div class="w-full relative block group/input" data-flux-input>
+                    <input type="email" class="w-full border block appearance-none text-base rounded-lg py-2 h-10 ps-3 pe-3 bg-white" required autofocus autocomplete="email" placeholder="email@example.com" wire:model="email" name="email" data-flux-control data-flux-group-target>
+                </div>
+                <div role="alert" aria-live="polite" aria-atomic="true" class="mt-3 text-sm font-medium text-red-500 hidden" data-flux-error></div>
+            </ui-field>
+            <div class="relative">
+                <ui-field class="min-w-0 block *:data-flux-label:mb-3" data-flux-field>
+                    <ui-label class="inline-flex items-center text-sm font-medium [:where(&)]:text-zinc-800" data-flux-label>
+                        Password
+                    </ui-label>
+                    <div class="w-full relative block group/input" data-flux-input>
+                        <input type="password" class="w-full border block appearance-none text-base rounded-lg py-2 h-10 ps-3 pe-3 bg-white" required autocomplete="current-password" placeholder="Password" wire:model="password" name="password" data-flux-control data-flux-group-target>
+                    </div>
+                    <div role="alert" aria-live="polite" aria-atomic="true" class="mt-3 text-sm font-medium text-red-500 hidden" data-flux-error></div>
+                </ui-field>
+                <a href="/forgot-password" class="absolute top-0 text-sm end-0 inline font-medium underline" wire:navigate data-flux-link>Forgot your password?</a>
+            </div>
+            <ui-field variant="inline" class="min-w-0 grid gap-x-3 gap-y-1.5 has-[[data-flux-control]~[data-flux-label]]:grid-cols-[auto_1fr]" data-flux-field>
+                <ui-checkbox wire:model="remember" class="flex size-[1.125rem] rounded-[.3rem] mt-px outline-offset-2" data-flux-control data-flux-checkbox>
+                    <div class="shrink-0 size-[1.125rem] rounded-[.3rem] flex justify-center items-center" data-flux-checkbox-indicator><svg class="shrink-0 size-3.5 hidden" data-flux-icon xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon"><path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd"/></svg></div>
+                </ui-checkbox>
+                <ui-label class="inline-flex items-center text-sm font-medium [:where(&)]:text-zinc-800" data-flux-label>
+                    Remember me
+                </ui-label>
+                <div role="alert" aria-live="polite" aria-atomic="true" class="mt-3 text-sm font-medium text-red-500 hidden" data-flux-error></div>
+            </ui-field>
+            <div class="flex items-center justify-end">
+                <button type="submit" class="relative items-center font-medium justify-center gap-2 whitespace-nowrap h-10 text-sm rounded-lg ps-4 pe-4 inline-flex w-full" data-flux-button data-test="login-button">Log in</button>
+            </div>
+        </form>
+        </main></body></html>
+        HTML;
+
+    public function test_livewire_starter_kit_login_form_has_no_errors(): void
+    {
+        $violations = $this->violations(self::STARTER_KIT_LOGIN);
+        $errors = array_filter($violations, fn (Violation $violation) => $violation->severity === Severity::Error);
+
+        $this->assertSame([], array_values(array_map(fn (Violation $violation) => $violation->key.' '.$violation->element, $errors)), $this->describe($violations));
+    }
+
+    public function test_a_flux_label_with_bound_text_names_its_control(): void
+    {
+        $html = '<div><ui-field><ui-label x-text="label"></ui-label><input type="text" name="q"></ui-field></div>';
+
+        $this->assertNoFinding($this->violations($html), ['forms.control_missing_label']);
+        $this->assertFinding($this->violations($html, ['rendered' => true]), 'forms.control_missing_label', 'input');
     }
 }
