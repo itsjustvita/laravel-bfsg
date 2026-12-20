@@ -36,9 +36,9 @@ class InProcessFetcher
     public function __construct(private Application $app) {}
 
     /** @return array{status: int, location: ?string, contentType: string, body: string, warnings: list<string>} */
-    public function get(string $url, ?Authenticatable $user = null, ?string $guard = null): array
+    public function get(string $url, ?Authenticatable $user = null, ?string $guard = null, string $accept = 'text/html,application/xhtml+xml'): array
     {
-        $request = $this->request($url);
+        $request = $this->request($url, $accept);
         $request->attributes->set(self::SKIP_ATTRIBUTE, true);
 
         $auth = $this->app->make('auth');
@@ -99,7 +99,7 @@ class InProcessFetcher
      * The GET request for $url. Below the path of `app.url` that path is the base path (SCRIPT_NAME), so the
      * application sees `/contact` for `http://localhost/app/contact` and generates URLs below `/app`.
      */
-    private function request(string $url): Request
+    private function request(string $url, string $accept): Request
     {
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         $host = (string) parse_url($url, PHP_URL_HOST);
@@ -109,7 +109,7 @@ class InProcessFetcher
         $server = [
             'HTTP_HOST' => $host.($port === null ? '' : ':'.$port),
             'HTTPS' => $scheme === 'https' ? 'on' : 'off',
-            'HTTP_ACCEPT' => 'text/html,application/xhtml+xml',
+            'HTTP_ACCEPT' => $accept,
         ];
 
         if ($base !== '' && ($path === $base || str_starts_with($path, $base.'/'))) {

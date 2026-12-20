@@ -525,6 +525,7 @@ class UrlFetcherTest extends TestCase
             'text/plain' => [['Content-Type' => 'text/plain']],
             'octet-stream' => [['Content-Type' => 'application/octet-stream']],
             'no content type' => [[]],
+            'html first, css last' => [['Content-Type' => 'text/html, text/css']],
         ];
     }
 
@@ -552,6 +553,8 @@ class UrlFetcherTest extends TestCase
             'upper case and blanks' => ['  Text/HTML ;charset=utf-8'],
             'xhtml' => ['application/xhtml+xml'],
             'xhtml with a charset' => ['Application/XHTML+XML; charset=utf-8'],
+            'css first, html last' => ['text/css, text/html'],
+            'css first, html with a charset last' => ['text/css, Text/HTML; charset=utf-8'],
         ];
     }
 
@@ -570,7 +573,8 @@ class UrlFetcherTest extends TestCase
         $this->assertStringNotContainsString('color:#fff', $page->html);
         $this->assertCount(1, $page->warnings);
         $this->assertStringStartsWith('Stylesheet /a.css could not be loaded:', $page->warnings[0]);
-        $this->assertStringContainsString(strtolower(trim(explode(';', $contentType)[0])), strtolower($page->warnings[0]));
+        $entries = explode(',', $contentType);
+        $this->assertStringContainsString(strtolower(trim(explode(';', $entries[array_key_last($entries)])[0])), strtolower($page->warnings[0]));
         $this->assertSame([['contrast.stylesheets_missing', Severity::Notice, ['count' => 1]]], self::contrast($page->html));
     }
 
@@ -665,7 +669,6 @@ class UrlFetcherTest extends TestCase
             'a path, app.url without a scheme' => ['myapp.test', '/contact'],
             'a path, empty app.url' => ['', '/contact'],
             'the root, app.url with another scheme' => ['ftp://myapp.test', ''],
-            'a scheme-less address' => ['myapp.test', 'myapp.test/contact'],
         ];
     }
 
@@ -678,6 +681,77 @@ class UrlFetcherTest extends TestCase
 
         $this->assertStringContainsString('app.url', $message);
         $this->assertStringNotContainsString('(expected an http(s) URL or a path of this application)', $message);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function schemeLessAddressesWithAnInvalidAppUrl(): array
+    {
+        return ['a host and a path' => ['myapp.test/contact'], 'a single word' => ['contact']];
+    }
+
+    #[DataProvider('schemeLessAddressesWithAnInvalidAppUrl')]
+    public function test_a_scheme_less_address_stays_an_invalid_url_and_app_url_is_named_as_a_second_problem(string $url): void
+    {
+        config()->set('app.url', 'myapp.test');
+
+        $message = $this->failure($url)->getMessage();
+
+        $this->assertStringStartsWith("Invalid URL: {$url} (expected an http(s) URL or a path of this application).", $message);
+        $this->assertStringContainsString('app.url (myapp.test) is not an absolute http(s) URL either', $message);
+        $this->assertStringNotContainsString('cannot be resolved', $message);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function appUrlsWithCredentials(): array
+    {
+        return ['no scheme' => ['user:secret@myapp.test'], 'one slash' => ['https:/user:secret@myapp.test'], 'scheme-less authority' => ['//user:secret@myapp.test']];
+    }
+
+    #[DataProvider('appUrlsWithCredentials')]
+    public function test_a_malformed_app_url_with_credentials_is_not_printed(string $appUrl): void
+    {
+        config()->set('app.url', $appUrl);
+
+        foreach (['/contact', 'contact'] as $url) {
+            $message = $this->failure($url)->getMessage();
+
+            $this->assertStringContainsString('app.url', $message);
+            $this->assertStringNotContainsString('secret', $message);
+            $this->assertStringNotContainsString('user:', $message);
+        }
+    }
+
+    public function test_in_process_stylesheet_requests_ask_for_css(): void
+    {
+        config()->set('app.url', 'https://shop.test');
+        $this->app['router']->get('/page', fn () => response('<html><head><link rel="stylesheet" href="/theme.css"></head><body></body></html>', 200, ['Content-Type' => 'text/html']));
+        $this->app['router']->get('/theme.css', fn () => response('/* '.request()->header('Accept').' */', 200, ['Content-Type' => 'text/css']));
+        $this->app['router']->get('/accept', fn () => response('<html><body>'.request()->header('Accept').'</body></html>', 200, ['Content-Type' => 'text/html']));
+
+        $page = $this->fetcher()->fetch('/page');
+
+        $this->assertStringContainsString('/* text/css,*/*;q=0.1 */', $page->html);
+        $this->assertStringContainsString('text/html,application/xhtml+xml', $this->fetcher()->fetch('/accept')->html);
+    }
+
+    public function test_fuzzed_pages_are_inlined_as_before(): void
+    {
+        $tokens = ['<link rel="stylesheet" href="/a.css">', '<link rel=stylesheet href=b.css>', '<link ', '<link', '<links ', '<link_ ', '<base ', '<base href="/x/">', '<base_ ', '<style>', '</style>', '<style ', '<script>', '</script>',
+            '<script ', '<title>', '</title>', '<textarea ', '<template>', '</template>', '<noscript>', '<!--', '-->', '"', "'", '>', ' ', 'rel=stylesheet', 'href="/c.css"', '<LINK REL=STYLESHEET HREF=/d.css>', '<link media=print rel=stylesheet href=/e.css>', 'x'];
+        mt_srand(20261220);
+        $digests = [];
+
+        for ($i = 0; $i < 400; $i++) {
+            $html = '';
+
+            for ($n = mt_rand(1, 40); $n > 0; $n--) {
+                $html .= $tokens[mt_rand(0, count($tokens) - 1)];
+            }
+
+            $digests[] = self::inlinedDigest($html);
+        }
+
+        $this->assertSame('2c5de4838fe06d063a6e5f7b85707ff5', md5(implode(',', $digests)));
     }
 
     public function test_a_scheme_less_address_with_a_valid_app_url_is_still_an_invalid_url(): void
@@ -735,6 +809,40 @@ class UrlFetcherTest extends TestCase
             'script' => ['<script '],
             'template' => ['<template '],
         ];
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function hostileTagShapes(): array
+    {
+        return [
+            'unpaired double quote' => [str_repeat('<link ', 20000).'"'.'>'],
+            'unpaired single quote' => [str_repeat('<link ', 20000)."'".'>'],
+            'base and an unpaired quote' => [str_repeat('<base ', 20000).'">'],
+            'style and an unpaired quote' => [str_repeat('<style ', 20000).'">'],
+            'script and an unpaired quote' => [str_repeat('<script ', 20000).'">'],
+            'textarea and an unpaired quote' => [str_repeat('<textarea ', 20000)."'>"],
+            'title and an unpaired quote' => [str_repeat('<title ', 20000).'">'],
+            'quoted attributes and an unpaired quote' => [str_repeat('<link "a" ', 20000).' ">'],
+            'links' => [str_repeat('<links ', 20000).'>'],
+            'link_' => [str_repeat('<link_ ', 20000).'>'],
+            'base_' => [str_repeat('<base_ ', 20000).'>'],
+            'style_' => [str_repeat('<style_ ', 20000).'>'],
+        ];
+    }
+
+    #[Group('performance')]
+    #[DataProvider('hostileTagShapes')]
+    public function test_unpaired_quotes_and_failed_tag_names_are_scanned_in_linear_time(string $tail): void
+    {
+        $html = '<html><head><link rel="stylesheet" href="/a.css"></head><body>'.$tail;
+        $this->assertLessThan(260 * 1024, strlen($html));
+
+        $start = microtime(true);
+        [$out] = (new StylesheetInliner)->inline($html, 'https://example.com/page', fn () => 'p{}');
+        $elapsed = microtime(true) - $start;
+
+        $this->assertStringContainsString('<style data-bfsg-inlined="/a.css">p{}</style>', $out);
+        $this->assertLessThan(PerformanceBudget::seconds(0.05), $elapsed, sprintf('took %.3f s', $elapsed));
     }
 
     // 3.1.2 review: 20 000 unclosed tags took 270 ms and grew quadratically (a 5 MiB page: minutes).

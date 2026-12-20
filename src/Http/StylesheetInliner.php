@@ -42,6 +42,14 @@ final class StylesheetInliner
     /** Offset of the last `>` of the page being inlined, -1 when it has none: a tag that starts after it can never be closed. */
     private int $lastGt = -1;
 
+    /** One byte per page offset, "\1" at a quote a failed tag scan reached (tagEnd()); '' until the first failure. */
+    private string $failsAt = '';
+
+    /** The first `>` or quote at or after $specialFrom (tagEnd()), -1 before the first scan. */
+    private int $special = -1;
+
+    private int $specialFrom = -1;
+
     /** @var array<string, true> hosts of web-font stylesheets (CssParser::fontStylesheetHosts()) */
     private array $fontHosts;
 
@@ -62,7 +70,9 @@ final class StylesheetInliner
         $loaded = $crossOrigin = $this->importWarnings = 0;
         $this->baseUrl = $pageUrl;
         $this->baseSeen = false;
-        $this->lastGt = strrpos($html, '>') ?: (str_starts_with($html, '>') ? 0 : -1);
+        $this->lastGt = ($gt = strrpos($html, '>')) === false ? -1 : $gt;
+        $this->failsAt = '';
+        $this->specialFrom = $this->special = -1;
         $out = '';
         $copied = 0;
         $pos = 0;
@@ -82,7 +92,7 @@ final class StylesheetInliner
             }
 
             if (preg_match('/^(script|style|template|noscript|textarea|title)(?![a-z0-9-])/', $next, $name) === 1) {
-                $open = $this->match('/\G<'.$name[1].'\b(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>/i', $html, $lt);
+                $open = $this->match($name[1], $html, $lt);
 
                 if ($open === false) {
                     $warnings[] = 'Stylesheet inlining stopped early: '.preg_last_error_msg().'.';
@@ -96,7 +106,7 @@ final class StylesheetInliner
             }
 
             if (! $this->baseSeen && preg_match('/^base(?![a-z0-9-])/', $next) === 1) {
-                $tag = $this->match('/\G<base\b(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>/i', $html, $lt);
+                $tag = $this->match('base', $html, $lt);
 
                 if ($tag === false) {
                     $warnings[] = 'Stylesheet inlining stopped early: '.preg_last_error_msg().'.';
@@ -113,7 +123,7 @@ final class StylesheetInliner
             }
 
             if (str_starts_with($next, 'link')) {
-                $tag = $this->match('/\G<link\b(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>/i', $html, $lt);
+                $tag = $this->match('link', $html, $lt);
 
                 if ($tag === false) {
                     $warnings[] = 'Stylesheet inlining stopped early: '.preg_last_error_msg().'.';
@@ -174,18 +184,75 @@ final class StylesheetInliner
         }
     }
 
-    /** @return string|null|false the match at $offset, null for none, false on a PCRE error */
-    private function match(string $pattern, string $subject, int $offset): string|null|false
+    /**
+     * The tag `<$name …>` at $offset (attributes may hold quoted `>`), null for none, false on a PCRE error.
+     */
+    private function match(string $name, string $subject, int $offset): string|null|false
     {
-        // Every pattern needs a closing `>` after the offset; without one it would scan to the end of the page for nothing
-        // (one attempt per unclosed tag: quadratic). One strrpos() per page replaces those scans.
+        // Every tag needs a closing `>` after the offset; without one it would scan to the end of the page for nothing
         if ($offset >= $this->lastGt) {
             return null;
         }
 
-        $result = preg_match($pattern, $subject, $m, 0, $offset);
+        // The regex only checks the name (nothing to look ahead for); the attribute list is scanned by tagEnd()
+        $prefix = preg_match('/\G<'.$name.'\b/i', $subject, $m, 0, $offset);
 
-        return $result === false ? false : ($result === 1 ? $m[0] : null);
+        if ($prefix !== 1) {
+            return $prefix === false ? false : null;
+        }
+
+        $end = $this->tagEnd($subject, $offset + strlen($m[0]));
+
+        return $end === null ? null : substr($subject, $offset, $end - $offset + 1);
+    }
+
+    /**
+     * The offset of the `>` that closes a tag whose attribute list starts at $from, null when it is not closed: the
+     * result of `(?:[^>"']++|"[^"]*+"|'[^']*+')*+>` without its cost on hostile pages. The scan only changes state at a
+     * `>` or a quote; two scans that reach the same quote outside quotes go on alike, so a failed scan marks the quotes
+     * it visited and a later one stops there. A successful scan is always consumed by the caller (no later scan starts
+     * inside the tag), so only failures are remembered; each quote is visited once per page: linear.
+     */
+    private function tagEnd(string $html, int $from): ?int
+    {
+        // Offsets only increase, so the first special character at or after $from is cached
+        if ($from < $this->specialFrom || $from > $this->special) {
+            $this->specialFrom = $from;
+            $this->special = $from + strcspn($html, '>"\'', $from);
+        }
+
+        $length = strlen($html);
+        $pos = $this->special;
+        $visited = [];
+
+        while (true) {
+            if ($pos >= $length || ($this->failsAt !== '' && $this->failsAt[$pos] === "\1")) {
+                break;
+            }
+
+            if ($html[$pos] === '>') {
+                return $pos;
+            }
+
+            $visited[] = $pos;
+            $close = strpos($html, $html[$pos], $pos + 1);
+
+            if ($close === false) {
+                break;
+            }
+
+            $pos = $close + 1 + strcspn($html, '>"\'', $close + 1);
+        }
+
+        if ($visited !== []) {
+            $this->failsAt = $this->failsAt === '' ? str_repeat("\0", $length) : $this->failsAt;
+
+            foreach ($visited as $at) {
+                $this->failsAt[$at] = "\1";
+            }
+        }
+
+        return null;
     }
 
     /** Offset after the end tag of a raw-text element opened before $from, or the end of the document when it is not closed. */

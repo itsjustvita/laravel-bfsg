@@ -134,6 +134,29 @@ class AuthenticatedHttpClientTest extends TestCase
         Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['_token'] === $expected);
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function decoysBeforeTheField(): array
+    {
+        return [
+            'comment' => ['<!-- <input type=hidden name=_token value=decoy> -->'],
+            'unclosed-looking comment text' => ['<!-- <input name="_token" value="decoy"> --><!-- x -->'],
+            'textarea' => ['<textarea><input type=hidden name=_token value=decoy></textarea>'],
+            'script' => ['<SCRIPT>document.write("<input type=hidden name=_token value=decoy>")</SCRIPT >'],
+            'style' => ['<style><input name=_token value=decoy></style>'],
+        ];
+    }
+
+    #[DataProvider('decoysBeforeTheField')]
+    public function test_a_token_field_inside_a_comment_textarea_script_or_style_is_skipped(string $decoy): void
+    {
+        $this->assertTokenIsSent($decoy.'<input type=hidden name=_token value=abc123>', 'abc123');
+    }
+
+    public function test_a_script_that_merely_starts_like_a_raw_text_element_does_not_hide_the_field(): void
+    {
+        $this->assertTokenIsSent('<scripts><input type=hidden name=_token value=abc123>', 'abc123');
+    }
+
     public function test_a_token_field_without_a_value_falls_back_to_the_meta_token(): void
     {
         $this->assertTokenIsSent('<input type="hidden" name="_token">', 'meta-token');

@@ -610,7 +610,42 @@ class AuthenticatedHttpClient
         $offset = 0;
         $skip = strlen($element) + 1;
 
-        while (($start = stripos($html, '<'.$element, $offset)) !== false) {
+        while (($start = strpos($html, '<', $offset)) !== false) {
+            $offset = $start + 1;
+
+            // Comments and the contents of script, style and textarea hold no form fields
+            if (substr_compare($html, '<!--', $start, 4) === 0) {
+                $close = strpos($html, '-->', $start + 4);
+
+                if ($close === false) {
+                    return null;
+                }
+
+                $offset = $close + 3;
+
+                continue;
+            }
+
+            if (preg_match('/\G<(script|style|textarea)(?![a-z0-9_-])/i', $html, $raw, 0, $start) === 1) {
+                $close = $start;
+
+                do {
+                    $close = stripos($html, '</'.$raw[1], $close + 1);
+                } while ($close !== false && preg_match('/[a-z0-9_-]/i', $html[$close + strlen($raw[1]) + 2] ?? '>') === 1);
+
+                if ($close === false) {
+                    return null;
+                }
+
+                $offset = $close + 1;
+
+                continue;
+            }
+
+            if (strncasecmp(substr($html, $start, $skip), '<'.$element, $skip) !== 0 || preg_match('/[a-z0-9_]/i', $html[$start + $skip] ?? '>') === 1) {
+                continue; // another tag (also <inputs>, <metadata>)
+            }
+
             $end = strpos($html, '>', $start);
 
             if ($end === false) {
@@ -618,10 +653,6 @@ class AuthenticatedHttpClient
             }
 
             $offset = $end + 1;
-
-            if (preg_match('/[a-z0-9_]/i', $html[$start + $skip] ?? '>') === 1) {
-                continue; // <inputs>, <metadata>: another element
-            }
 
             preg_match_all('/([^\s=<>"\'\/]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]*)))?/', substr($html, $start + $skip, $end - $start - $skip), $matches, PREG_SET_ORDER);
             $attributes = [];

@@ -129,7 +129,7 @@ class UrlFetcher
 
         // A path, and an address without a scheme, are read against app.url: when that is not usable it is the cause, not $url
         if ($path || preg_match('~^(?:[a-z][a-z0-9+.\-]*:|//)~i', $url) !== 1) {
-            $this->assertAppUrl($url);
+            $this->assertAppUrl($url, $path);
         }
 
         if ($path) {
@@ -140,16 +140,22 @@ class UrlFetcher
     }
 
     /** @throws FetchFailed when `app.url` is not a well-formed absolute http(s) URL; $requested is what was asked for */
-    private function assertAppUrl(string $requested): void
+    private function assertAppUrl(string $requested, bool $path): void
     {
         $appUrl = trim((string) config('app.url'));
 
         try {
             $this->validated($appUrl);
         } catch (FetchFailed) {
-            $shown = Sanitizer::truncate(Sanitizer::terminal(self::redact($appUrl)), 200);
+            // A malformed value may still carry credentials that redact() does not recognise: never show one with an `@`
+            $shown = str_contains($appUrl, '@') ? 'not shown, it contains an @' : ($appUrl === '' ? 'empty' : Sanitizer::truncate(Sanitizer::terminal($appUrl), 200));
 
-            throw FetchFailed::error($requested === '' ? '/' : $requested, 'app.url ('.($shown === '' ? 'empty' : $shown).') is not an absolute http(s) URL, so a path or an address without a scheme cannot be resolved. Set APP_URL (config app.url) to one, for example https://myapp.test.');
+            if (! $path) {
+                // Never resolved against app.url: it stays an invalid URL, app.url is a second problem
+                throw new FetchFailed("Invalid URL: {$requested} (expected an http(s) URL or a path of this application). app.url ({$shown}) is not an absolute http(s) URL either.", $requested);
+            }
+
+            throw FetchFailed::error($requested === '' ? '/' : $requested, "app.url ({$shown}) is not an absolute http(s) URL, so a path cannot be resolved. Set APP_URL (config app.url) to one, for example https://myapp.test.");
         }
     }
 
@@ -452,7 +458,7 @@ class UrlFetcher
     {
         try {
             if ($viaKernel) {
-                return $this->inProcess->get($url, $options->actingAs, $options->guard);
+                return $this->inProcess->get($url, $options->actingAs, $options->guard, $accept);
             }
 
             $response = $client->get($url, ['Accept' => $accept], $maxBytes, $pin === [] ? [] : ['curl' => [CURLOPT_RESOLVE => $pin]]);
@@ -514,8 +520,10 @@ class UrlFetcher
         }
 
         // An error page answered with 200 is not a stylesheet: its <style> elements and text must not become rules
-        if (self::isHtmlType($response['contentType'])) {
-            throw new NotAStylesheet(self::mediaType($response['contentType']));
+        $type = self::stylesheetMediaType($response['contentType']);
+
+        if (in_array($type, ['text/html', 'application/xhtml+xml'], true)) {
+            throw new NotAStylesheet($type);
         }
 
         return $response['body'];
@@ -525,6 +533,14 @@ class UrlFetcher
     private static function mediaType(string $contentType): string
     {
         return strtolower(trim(explode(';', $contentType)[0]));
+    }
+
+    /** The media type of a stylesheet answer; of combined values (`text/html, text/css`) the last entry decides, as in browsers. */
+    private static function stylesheetMediaType(string $contentType): string
+    {
+        $entries = explode(',', $contentType);
+
+        return self::mediaType($entries[array_key_last($entries)]);
     }
 
     private static function isHtmlType(string $contentType): bool
