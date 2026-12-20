@@ -68,7 +68,11 @@ final class AccessibleName
         return self::isAuthoredDynamic($element, $document) || self::nativeIsDynamic($element, $document);
     }
 
-    /** isDynamic() for the author-supplied name of authored(): a bound aria-label, aria-labelledby or title, or a bound reference. */
+    /**
+     * isDynamic() for the author-supplied name of authored(): a bound aria-label, aria-labelledby or title, or a bound reference.
+     *
+     * @internal used by BaseAnalyzer::authoredNameMissing(), not part of the public API
+     */
     public static function isAuthoredDynamic(DOMElement $element, HtmlDocument $document): bool
     {
         if (Element::binds($element, 'aria-label') || Element::binds($element, 'aria-labelledby') || Element::binds($element, 'title')) {

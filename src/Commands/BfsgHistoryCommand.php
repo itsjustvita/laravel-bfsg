@@ -168,7 +168,8 @@ class BfsgHistoryCommand extends Command
 
     /**
      * The sorted analyzer names of each report (`metadata.analyzers`). Two runs are comparable when these lists are
-     * equal. A row without a usable list (missing, malformed; stored by 3.1.x) counts as a run of the FULL set.
+     * equal. A row without a usable list (missing, malformed; stored by 3.1.x) counts as a run of the FULL set, and so
+     * does an empty list: that is the run of an empty document, where nothing ran and nothing was filtered.
      *
      * @param  list<BfsgReport>  $reports
      * @param  list<string>  $full
@@ -179,7 +180,7 @@ class BfsgHistoryCommand extends Command
         return array_map(function (BfsgReport $report) use ($full): array {
             $names = $report->metadata['analyzers'] ?? null;
 
-            if (! is_array($names) || ! array_is_list($names) || array_filter($names, 'is_string') !== $names) {
+            if (! is_array($names) || $names === [] || ! array_is_list($names) || array_filter($names, 'is_string') !== $names) {
                 return $full;
             }
 

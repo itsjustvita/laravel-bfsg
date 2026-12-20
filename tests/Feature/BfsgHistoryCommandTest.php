@@ -143,6 +143,23 @@ class BfsgHistoryCommandTest extends TestCase
             ->expectsOutputToContain('Trend: improved by 10 points');
     }
 
+    // An empty document is stored with no analyzers (nothing ran, nothing was filtered): it counts as a run of the full set.
+    public function test_a_run_stored_for_an_empty_document_counts_as_a_full_run(): void
+    {
+        $this->storeRun(70, '2026-01-01 10:00', $this->fullSet());
+        $this->storeRun(75, '2026-02-01 10:00', $this->fullSet());
+        $this->storeRun(100, '2026-03-01 10:00', []);
+
+        $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
+            ->assertSuccessful()
+            ->expectsTable(['Date', 'Score', 'Grade', 'Violations'], [
+                ['2026-01-01 10:00', '70%', 'C', 1],
+                ['2026-02-01 10:00', '75%', 'C', 1],
+                ['2026-03-01 10:00', '100%', 'C', 1],
+            ])
+            ->expectsOutputToContain('Trend: improved by 30 points');
+    }
+
     public function test_rows_stored_before_3_2_count_as_full_runs(): void
     {
         $this->storeRun(60, '2026-01-01 10:00', null);
