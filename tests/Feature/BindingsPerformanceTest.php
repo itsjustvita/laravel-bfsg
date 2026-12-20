@@ -100,20 +100,26 @@ class BindingsPerformanceTest extends TestCase
         $this->assertLessThan(PerformanceBudget::seconds(2.0), $elapsed, sprintf('forms took %.2f s for 120 nested nameless buttons', $elapsed));
     }
 
-    /** @return array<string, array{0: string}> Flux fields (D3) */
+    /** @return array<string, array{0: string, 1: float}> Flux fields (D3), one-time-code inputs (R16) and legends, with the budget in seconds */
     public static function fluxFields(): array
     {
+        $radios = '<input type="radio" name="s" aria-label="A"><input type="radio" name="s" aria-label="B">';
+
         return [
-            '5 000 fields' => [str_repeat('<ui-field><ui-label>Email</ui-label><input type="email"></ui-field>', 5000)],
+            '5 000 fields' => [str_repeat('<ui-field><ui-label>Email</ui-label><input type="email"></ui-field>', 5000), 1.0],
             // Each field holds the next one before its own input: a walk that entered the nested fields would cost O(fields × depth).
-            '200 nested fields' => [str_repeat('<ui-field><ui-label>Level</ui-label>'.str_repeat('<span></span>', 100), 200).str_repeat('<input type="text"></ui-field>', 200)],
+            '200 nested fields' => [str_repeat('<ui-field><ui-label>Level</ui-label>'.str_repeat('<span></span>', 100), 200).str_repeat('<input type="text"></ui-field>', 200), 1.0],
+            '5 000 OTP inputs' => ['<ui-field><ui-label>Code</ui-label><ui-otp>'.str_repeat('<input data-flux-otp-input>', 5000).'</ui-otp></ui-field>', 1.0],
+            // Sibling legends share their ancestors: one walk per legend up to the fieldset would cost O(legends × depth).
+            '10 000 legends at depth 248' => ['<fieldset>'.str_repeat('<div>', 243).str_repeat('<ui-legend>Shipping</ui-legend>', 10000).$radios.str_repeat('</div>', 243).'</fieldset>', 0.2],
         ];
     }
 
-    // The field → control and label association is built once per document, one walk per field that skips nested fields.
+    // The Flux lookups are built once per document: one walk per field that skips nested fields, one walk per outermost
+    // ui-otp, and ancestor walks that stop at an ancestor already passed.
     #[Group('performance')]
     #[DataProvider('fluxFields')]
-    public function test_many_flux_fields_stay_in_budget(string $fields): void
+    public function test_many_flux_fields_stay_in_budget(string $fields, float $budget): void
     {
         $document = self::page('<form>'.$fields.'</form>');
 
@@ -122,6 +128,6 @@ class BindingsPerformanceTest extends TestCase
         $elapsed = microtime(true) - $start;
 
         $this->assertSame([], self::keys($violations));
-        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('forms took %.2f s for the Flux fields', $elapsed));
+        $this->assertLessThan(PerformanceBudget::seconds($budget), $elapsed, sprintf('forms took %.2f s for the Flux elements', $elapsed));
     }
 }

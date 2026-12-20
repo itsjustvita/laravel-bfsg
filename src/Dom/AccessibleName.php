@@ -8,7 +8,8 @@ use DOMText;
 
 /**
  * Subset of the accessible-name computation: aria-labelledby → aria-label → native → title. In server HTML the Flux
- * `ui-label` or `ui-legend` that Flux's script puts into an element's aria-labelledby counts as that reference (D3).
+ * `ui-label` or `ui-legend` that Flux's script puts into an element's aria-labelledby counts as that reference (D3),
+ * and the aria-label Flux's `ui-otp` sets on its one-time-code inputs as their aria-label (R16).
  */
 final class AccessibleName
 {
@@ -20,7 +21,7 @@ final class AccessibleName
             return $name;
         }
 
-        $label = Text::normalize($element->getAttribute('aria-label'));
+        $label = self::ariaLabel($element, $document);
 
         if ($label !== '') {
             return $label;
@@ -47,7 +48,7 @@ final class AccessibleName
             return $name;
         }
 
-        $label = Text::normalize($element->getAttribute('aria-label'));
+        $label = self::ariaLabel($element, $document);
 
         return $label !== '' ? $label : Text::normalize($element->getAttribute('title'));
     }
@@ -76,11 +77,11 @@ final class AccessibleName
 
         $flux = $document->fluxLabelFor($element);
 
-        if ($flux !== null) {
+        if ($flux !== null && ! $flux->hasAttribute('id')) {
             return self::referenceIsDynamic($flux);
         }
 
-        foreach (Element::idrefs($element, 'aria-labelledby') as $id) {
+        foreach (self::labelledByIds($element, $flux) as $id) {
             $reference = $document->elementsById()[$id] ?? null;
 
             if ($reference !== null && ($reference === $element ? self::nativeIsDynamic($element, $document) : self::referenceIsDynamic($reference))) {
@@ -93,19 +94,20 @@ final class AccessibleName
 
     /**
      * accname 2B. In a document that is not rendered, the Flux label or legend whose id Flux's script writes into the
-     * element's aria-labelledby takes the place of that attribute (HtmlDocument::fluxLabelFor()).
+     * element's aria-labelledby takes the place of that attribute (HtmlDocument::fluxLabelFor()): the label itself, or,
+     * when it has an id attribute, that id, which Flux keeps and the browser resolves as an IDREF list.
      */
     private static function fromLabelledBy(DOMElement $element, HtmlDocument $document): string
     {
         $flux = $document->fluxLabelFor($element);
 
-        if ($flux !== null) {
+        if ($flux !== null && ! $flux->hasAttribute('id')) {
             return self::referenced($flux);
         }
 
         $parts = [];
 
-        foreach (Element::idrefs($element, 'aria-labelledby') as $id) {
+        foreach (self::labelledByIds($element, $flux) as $id) {
             $reference = $document->elementsById()[$id] ?? null;
 
             if ($reference !== null) {
@@ -114,6 +116,22 @@ final class AccessibleName
         }
 
         return Text::normalize(implode(' ', $parts));
+    }
+
+    /**
+     * The IDREFs of the element's aria-labelledby, or of the id of the Flux label or legend that takes its place.
+     *
+     * @return list<string>
+     */
+    private static function labelledByIds(DOMElement $element, ?DOMElement $flux): array
+    {
+        return $flux === null ? Element::idrefs($element, 'aria-labelledby') : Element::idrefs($flux, 'id');
+    }
+
+    /** aria-label; in a document that is not rendered, the one Flux's ui-otp sets on a one-time-code input replaces it (R16). */
+    private static function ariaLabel(DOMElement $element, HtmlDocument $document): string
+    {
+        return Text::normalize($document->fluxAriaLabelFor($element) ?? $element->getAttribute('aria-label'));
     }
 
     /** accname 2B: a referenced node contributes its aria-label, then its image alt, then its content (hidden included, no further aria-labelledby). */

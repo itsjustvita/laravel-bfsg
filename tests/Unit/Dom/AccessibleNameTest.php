@@ -361,6 +361,41 @@ class AccessibleNameTest extends TestCase
         $this->assertSame('', AccessibleName::of($byId['s'], $doc), 'the control itself gets nothing');
     }
 
+    public function test_with_the_button_redirect_the_last_flux_label_wins(): void
+    {
+        $this->assertSame('Last', $this->nameOf('<ui-field><ui-label>First</ui-label><ui-select data-flux-control><button data-t type="button"></button></ui-select><ui-label>Last</ui-label></ui-field>'));
+        $this->assertSame('First', $this->nameOf('<ui-field><ui-label>First</ui-label><ui-select data-t data-flux-control><span></span></ui-select><ui-label>Last</ui-label></ui-field>'), 'without the redirect the first one');
+    }
+
+    // Flux's R() keeps an author's id on the label or legend; aria-labelledby then holds that value, an IDREF list.
+    public function test_a_flux_label_id_is_resolved_like_aria_labelledby(): void
+    {
+        $this->assertSame('Email', $this->nameOf('<ui-field><ui-label id="email-label">Email</ui-label><input data-t></ui-field>'));
+        $this->assertSame('Mail', $this->nameOf('<ui-field><ui-label id="">Email</ui-label><input data-t aria-label="Mail"></ui-field>'), 'an empty id references nothing');
+        $this->assertSame('Other', $this->nameOf('<span id="x">Other</span><ui-field><ui-label id="x">Email</ui-label><input data-t></ui-field>'), 'the first element with the id');
+        $this->assertSame('Other', $this->nameOf('<span id="o">Other</span><ui-field><ui-label id="e o">Email</ui-label><input data-t></ui-field>'), 'split like an IDREF list: neither token is the label\'s own id');
+        $this->assertSame('', $this->nameOf('<span id="lg"></span><fieldset data-t><ui-legend id="lg">Ship</ui-legend></fieldset>'));
+        $this->assertFalse($this->dynamic('<span id="lg"></span><fieldset data-t><ui-legend id="lg" x-text="t"></ui-legend></fieldset>'), 'the bound legend is not the one referenced');
+        $this->assertTrue($this->dynamic('<span id="lg" x-text="t"></span><fieldset data-t><ui-legend id="lg">Ship</ui-legend></fieldset>'));
+    }
+
+    // Ruling R16: ui-otp.mount() gives each [data-flux-otp-input] descendant an aria-label from its template.
+    public function test_flux_otp_inputs_get_the_aria_label_the_script_sets(): void
+    {
+        $otp = fn (string $attributes, string $inputs) => '<ui-otp data-flux-control'.$attributes.'>'.$inputs.'</ui-otp>';
+
+        $this->assertSame('Character 2 of 3', $this->nameOf($otp('', '<input data-flux-otp-input><input data-t data-flux-otp-input><div><input data-flux-otp-input></div>')), 'the default template, descendants in tree order');
+        $this->assertSame('Character 1 of 1', $this->nameOf($otp(' data-flux-input-aria-label=""', '<input data-t data-flux-otp-input aria-label="Digit">')), 'an empty template; the own aria-label is replaced');
+        $this->assertSame('1/2 {current}', $this->nameOf($otp(' data-flux-input-aria-label="{current}/{total} {current}"', '<input data-t data-flux-otp-input><input data-flux-otp-input>')), 'the first placeholder only, as String.replace()');
+        $this->assertSame('Code', $this->nameOf('<span id="c">Code</span>'.$otp('', '<input data-t data-flux-otp-input aria-labelledby="c">')), 'aria-labelledby still comes first');
+        $this->assertSame('Character 1 of 1', $this->nameOf($otp('', '<template><input data-flux-otp-input></template><input data-t data-flux-otp-input>')), 'template content is not counted');
+
+        $nested = $otp('', '<input data-flux-otp-input>'.$otp(' data-flux-input-aria-label="Inner {current} of {total}"', '<input id="b" data-flux-otp-input><input data-flux-otp-input>').'<input id="d" data-flux-otp-input>');
+        $doc = HtmlDocument::fromHtml('<html><body>'.$nested.'</body></html>');
+        $this->assertSame('Inner 1 of 2', AccessibleName::of($doc->elementsById()['b'], $doc), 'a nested ui-otp mounts later and names its own inputs');
+        $this->assertSame('Character 4 of 4', AccessibleName::of($doc->elementsById()['d'], $doc), 'the outer one counts the inner one\'s inputs');
+    }
+
     public function test_flux_legend_names_its_fieldset(): void
     {
         $doc = HtmlDocument::fromHtml('<html><body><span id="o">Delivery</span>'

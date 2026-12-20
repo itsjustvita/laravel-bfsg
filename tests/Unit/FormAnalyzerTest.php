@@ -324,6 +324,65 @@ class FormAnalyzerTest extends AnalyzerTestCase
         $this->assertCount(1, $violations);
     }
 
+    /** Ruling R16: the two-factor form of the starter kit, flux:otp with a label and six flux:otp.input (the stubs otp/index and otp/input). */
+    private static function twoFactor(string $template = 'Character {current} of {total}'): string
+    {
+        $input = '<div class="w-8! grow-0 has-focus-within:z-10 w-full relative block group/input" data-flux-input>'
+            .'<input type="text" class="w-full border block px-0! py-3 text-center" inputmode="numeric" data-flux-otp-input data-flux-control data-flux-group-target></div>';
+
+        return '<form method="POST" wire:submit="verify"><ui-field class="min-w-0 block" data-flux-field>'
+            .'<ui-label class="sr-only inline-flex items-center text-sm font-medium" data-flux-label>Authentication code</ui-label>'
+            .'<ui-otp x-model="code" name="code" class="flex items-center gap-2 isolate w-fit" data-flux-otp data-flux-control role="group" data-flux-input-aria-label="'.$template.'">'
+            .str_repeat($input, 6).'</ui-otp>'
+            .'<div role="alert" aria-live="polite" aria-atomic="true" class="mt-3 text-sm font-medium text-red-500 hidden" data-flux-error></div></ui-field>'
+            .'<button type="submit" data-flux-button>Continue</button></form>';
+    }
+
+    public function test_flux_otp_inputs_are_named_as_the_script_names_them(): void
+    {
+        $this->assertSame([], $this->unlabelled($this->analyze(self::twoFactor())));
+
+        $document = HtmlDocument::fromHtml(self::twoFactor());
+        $this->assertSame('Character 3 of 6', AccessibleName::of($document->query('//input')[2], $document));
+        $this->assertSame('Authentication code', AccessibleName::of($document->query('//ui-otp')[0], $document), 'the field label names the ui-otp');
+
+        $document = HtmlDocument::fromHtml(self::twoFactor('Zeichen {current} von {total}'));
+        $this->assertSame('Zeichen 6 von 6', AccessibleName::of($document->query('//input')[5], $document));
+    }
+
+    public function test_otp_input_outside_a_ui_otp_is_still_unlabelled(): void
+    {
+        $violations = $this->analyze('<form><div data-flux-otp role="group"><input type="text" name="digit" data-flux-otp-input></div></form>');
+
+        $this->assertSame(['digit'], $this->unlabelled($violations));
+    }
+
+    public function test_flux_otp_inputs_keep_their_errors_in_a_rendered_document(): void
+    {
+        $this->assertViolationCount($this->analyze(self::twoFactor(), ['rendered' => true]), 'forms.control_missing_label', 6);
+    }
+
+    // Flux keeps an id the author gave the label or legend and writes that value into aria-labelledby (R()).
+    public function test_a_flux_label_or_legend_names_through_its_own_id(): void
+    {
+        $html = '<form><ui-field><ui-label id="">Email</ui-label><input type="email" name="email"></ui-field>'
+            .'<ui-field><ui-label id="phone-label">Phone</ui-label><input type="tel" name="phone"></ui-field>'
+            .'<span id="lg"></span><fieldset><ui-legend id="lg">Shipping</ui-legend><input type="radio" name="s" aria-label="A"><input type="radio" name="s" aria-label="B"></fieldset></form>';
+
+        $violations = $this->analyze($html);
+
+        $this->assertSame(['email'], $this->unlabelled($violations));
+        $this->assertSame(['name' => 's'], $this->assertHasViolation($violations, 'forms.radio_group_missing_legend')->params);
+    }
+
+    // The control that passes the name to its button never gets aria-labelledby, so each label overwrites the button's.
+    public function test_with_the_button_redirect_the_last_flux_label_names_the_button(): void
+    {
+        $html = '<form><ui-field><ui-label>Country</ui-label><ui-select data-flux-control><button type="button" id="b"></button></ui-select><ui-label></ui-label></ui-field></form>';
+
+        $this->assertHasViolation($this->analyze($html), 'forms.button_missing_name', element: 'button#b');
+    }
+
     // In a rendered document Flux has run: its aria-labelledby is in the DOM or the control has no name.
     public function test_flux_label_does_not_count_in_a_rendered_document(): void
     {

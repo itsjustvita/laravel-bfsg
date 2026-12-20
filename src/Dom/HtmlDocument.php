@@ -71,6 +71,9 @@ final class HtmlDocument
     /** @var array<int, array{0: DOMElement, 1: DOMElement}>|null named element object id => [the element, the ui-label or ui-legend that names it]; both are kept, so no object id can be reused while the entry lives */
     private ?array $fluxNames = null;
 
+    /** @var array<int, array{0: DOMElement, 1: string}> one-time-code input object id => [the input, the aria-label ui-otp gives it]; built together with the label lookup (buildFlux()) */
+    private array $fluxAriaLabels = [];
+
     private function __construct(
         private DOMDocument $dom,
         private bool $fragment,
@@ -305,13 +308,14 @@ final class HtmlDocument
     }
 
     /**
-     * Flux (D3): in a document that is not rendered, the `ui-label` or `ui-legend` whose id Flux's script
-     * (flux-lite.min.js) writes into the aria-labelledby of $element in the browser; null when there is none, and in a
-     * rendered document (Flux has run there). A `ui-field` names its control (fluxField()) with its first `ui-label`,
+     * Flux (D3): in a document that is not rendered, the `ui-label` or `ui-legend` that Flux's script
+     * (flux-lite.min.js) puts into the aria-labelledby of $element in the browser; null when there is none, and in a
+     * rendered document (Flux has run there). The attribute holds the label's own id when it has one (R(), an IDREF
+     * list the caller resolves), else an id Flux makes up for the label. A `ui-field` names its control (fluxField()),
      * unless the control has aria-labelledby, static or bound; a Flux control whose first element child is a button
      * passes the name on to that button (ui-field.elOrButton()). A `ui-legend` names its closest fieldset, unless that
-     * has aria-labelledby, static or bound; each legend overwrites the attribute, so the last one wins. Built once per
-     * document: one query, one walk per field that does not enter nested fields, one ancestor walk per legend.
+     * has aria-labelledby, static or bound; each legend overwrites the attribute, so the last one wins. Built with
+     * fluxAriaLabelFor() once per document (buildFlux()).
      *
      * @internal used by AccessibleName, not part of the public API
      */
@@ -321,48 +325,91 @@ final class HtmlDocument
             return null;
         }
 
-        if ($this->fluxNames === null) {
-            $this->fluxNames = [];
-
-            foreach ($this->query('//ui-field|//ui-legend') as $flux) {
-                // $owner: the element whose own aria-labelledby keeps Flux's out (the control, or the fieldset).
-                if (Element::tag($flux) === 'ui-field') {
-                    [$owner, $label] = self::fluxField($flux);
-                    $named = $owner === null ? null : self::fluxNamedElement($owner);
-                } else {
-                    $owner = $named = self::fluxFieldset($flux);
-                    $label = $flux;
-                }
-
-                if ($owner !== null && $named !== null && $label !== null && ! Element::declares($owner, 'aria-labelledby')) {
-                    $this->fluxNames[spl_object_id($named)] = [$named, $label];
-                }
-            }
-        }
-
+        $this->buildFlux();
         $entry = $this->fluxNames[spl_object_id($element)] ?? null;
 
         return $entry !== null && $entry[0] === $element ? $entry[1] : null;
     }
 
     /**
-     * The control and the label of a `ui-field`. ui-field.fieldWalker() visits its subtree in tree order without
-     * entering a nested ui-field or the children of a ui-editor; isControl() takes the first input (of any type),
-     * textarea or select, or Flux control element (FLUX_CONTROLS, or another `ui-*` element with data-flux-control).
-     * The label is the first `ui-label` whose closest ui-field this is (one inside a ui-editor
-     * too). Template and noscript content is not in the browser's DOM. The walk stops once both are found.
+     * Flux (R16): in a document that is not rendered, the aria-label ui-otp.mount() sets on a one-time-code input
+     * (fluxOtp()); it replaces the input's own aria-label. Null when there is none, and in a rendered document.
      *
-     * @return array{0: ?DOMElement, 1: ?DOMElement}
+     * @internal used by AccessibleName, not part of the public API
+     */
+    public function fluxAriaLabelFor(DOMElement $element): ?string
+    {
+        if ($this->rendered) {
+            return null;
+        }
+
+        $this->buildFlux();
+        $entry = $this->fluxAriaLabels[spl_object_id($element)] ?? null;
+
+        return $entry !== null && $entry[0] === $element ? $entry[1] : null;
+    }
+
+    /**
+     * The Flux lookups, once per document: one query in document order (the order Flux's elements mount in), one walk
+     * per field that does not enter nested fields, one walk per outermost ui-otp, and ancestor walks from the legends
+     * that stop at an ancestor already passed. Linear in the document.
+     */
+    private function buildFlux(): void
+    {
+        if ($this->fluxNames !== null) {
+            return;
+        }
+
+        $this->fluxNames = [];
+        $this->fluxAriaLabels = [];
+        /** @var array<int, array{0: DOMElement, 1: ?DOMElement}> $fieldsets */
+        $fieldsets = [];
+        /** @var array<int, DOMElement> $walkedOtps */
+        $walkedOtps = [];
+
+        foreach ($this->query('//ui-field|//ui-legend|//ui-otp') as $flux) {
+            $tag = Element::tag($flux);
+
+            if ($tag === 'ui-otp') {
+                $this->fluxOtp($flux, $walkedOtps);
+
+                continue;
+            }
+
+            // $owner: the element whose own aria-labelledby keeps Flux's out (the control, or the fieldset).
+            if ($tag === 'ui-field') {
+                [$owner, $named, $label] = self::fluxField($flux);
+            } else {
+                $owner = $named = self::fluxFieldset($flux, $fieldsets);
+                $label = $flux;
+            }
+
+            if ($owner !== null && $named !== null && $label !== null && ! Element::declares($owner, 'aria-labelledby')) {
+                $this->fluxNames[spl_object_id($named)] = [$named, $label];
+            }
+        }
+    }
+
+    /**
+     * The control of a `ui-field`, the element it names and its label. ui-field.fieldWalker() visits its subtree in
+     * tree order without entering a nested ui-field or the children of a ui-editor; isControl() takes the first input
+     * (of any type), textarea or select, or Flux control element (FLUX_CONTROLS, or another `ui-*` element with
+     * data-flux-control). The labels are the `ui-label` elements whose closest ui-field this is (one inside a ui-editor
+     * too). The first one names the control: the next ones find its aria-labelledby set. A control that passes the
+     * name on to its button (fluxNamedElement()) never gets the attribute itself, so every label overwrites the
+     * button's and the last one names it. Template and noscript content is not in the browser's DOM. The walk stops
+     * once the control and the label that names it are known.
+     *
+     * @return array{0: ?DOMElement, 1: ?DOMElement, 2: ?DOMElement} the control, the element it names, the label
      */
     private static function fluxField(DOMElement $field): array
     {
-        $control = null;
-        $label = null;
+        $control = $named = $first = $last = null;
         /** @var list<array{0: DOMElement, 1: bool}> $stack elements still to visit, the next one last, and whether they sit in a ui-editor */
         $stack = [];
         self::pushChildren($stack, $field, false);
 
-        while ($stack !== [] && ($control === null || $label === null)) {
+        while ($stack !== [] && ($control === null || $first === null || $named !== $control)) {
             [$element, $inEditor] = array_pop($stack);
             $tag = Element::tag($element);
 
@@ -371,16 +418,94 @@ final class HtmlDocument
             }
 
             if ($tag === 'ui-label') {
-                $label ??= $element;
+                $first ??= $element;
+                $last = $element;
             } elseif ($control === null && ! $inEditor && (in_array($tag, ['input', 'textarea', 'select'], true) || in_array($tag, self::FLUX_CONTROLS, true)
                 || (str_starts_with($tag, 'ui-') && $element->hasAttribute('data-flux-control')))) {
                 $control = $element;
+                $named = self::fluxNamedElement($element);
             }
 
             self::pushChildren($stack, $element, $inEditor || $tag === 'ui-editor');
         }
 
-        return [$control, $label];
+        return [$control, $named, $named !== $control ? $last : $first];
+    }
+
+    /**
+     * ui-otp.mount(): every `[data-flux-otp-input]` descendant of the ui-otp, in tree order (querySelectorAll, which
+     * does not see template content; noscript content is text), gets the aria-label of the template in the ui-otp's
+     * data-flux-input-aria-label, or "Character {current} of {total}" when that is missing or empty, with the first
+     * {current} replaced by the input's position and the first {total} by the number of inputs (String.replace()). A
+     * nested ui-otp mounts after the outer one and overwrites the labels of its own inputs: an input takes its label from
+     * its closest ui-otp, counted among all inputs of that one. One walk per outermost ui-otp: the nested ones are walked
+     * with it and recorded in $walked.
+     *
+     * @param  array<int, DOMElement>  $walked
+     */
+    private function fluxOtp(DOMElement $otp, array &$walked): void
+    {
+        if (isset($walked[spl_object_id($otp)])) {
+            return;
+        }
+
+        /** @var list<array{0: DOMElement, 1: bool}> $stack elements still to visit, the next one last, and whether this is the end of a ui-otp */
+        $stack = [[$otp, false]];
+        /** @var list<array{0: DOMElement, 1: int, 2: int}> $otps each ui-otp, the number of inputs before it and up to its end */
+        $otps = [];
+        /** @var list<int> $open the ui-otp elements around the walk, as keys of $otps */
+        $open = [];
+        /** @var list<array{0: DOMElement, 1: int, 2: int}> $inputs each input, its number in the walk, its closest ui-otp as a key of $otps */
+        $inputs = [];
+        $count = 0;
+
+        while ($stack !== []) {
+            [$element, $end] = array_pop($stack);
+
+            if ($end) {
+                $otps[array_pop($open)][2] = $count;
+
+                continue;
+            }
+
+            $tag = Element::tag($element);
+
+            if ($tag === 'template' || $tag === 'noscript') {
+                continue;
+            }
+
+            if ($element !== $otp && $element->hasAttribute('data-flux-otp-input')) {
+                $inputs[] = [$element, ++$count, $open[count($open) - 1]];
+            }
+
+            if ($tag === 'ui-otp') {
+                $walked[spl_object_id($element)] = $element;
+                $open[] = count($otps);
+                $otps[] = [$element, $count, $count];
+                $stack[] = [$element, true];
+            }
+
+            for ($child = $element->lastChild; $child !== null; $child = $child->previousSibling) {
+                if ($child instanceof DOMElement) {
+                    $stack[] = [$child, false];
+                }
+            }
+        }
+
+        foreach ($inputs as [$input, $number, $key]) {
+            [$owner, $before, $after] = $otps[$key];
+            $template = $owner->getAttribute('data-flux-input-aria-label');
+            $label = self::replaceFirst($template !== '' ? $template : 'Character {current} of {total}', '{current}', (string) ($number - $before));
+            $this->fluxAriaLabels[spl_object_id($input)] = [$input, self::replaceFirst($label, '{total}', (string) ($after - $before))];
+        }
+    }
+
+    /** String.prototype.replace() with a string pattern: the first occurrence only. */
+    private static function replaceFirst(string $subject, string $search, string $replace): string
+    {
+        $position = strpos($subject, $search);
+
+        return $position === false ? $subject : substr_replace($subject, $replace, $position, strlen($search));
     }
 
     /** @param  list<array{0: DOMElement, 1: bool}>  $stack */
@@ -409,22 +534,47 @@ final class HtmlDocument
         return $control;
     }
 
-    /** ui-legend: its closest fieldset ancestor; null when there is none or the legend is template or noscript content. */
-    private static function fluxFieldset(DOMElement $legend): ?DOMElement
+    /**
+     * ui-legend: its closest fieldset ancestor; null when there is none or the legend is template or noscript content.
+     * $memo holds the answer for every ancestor a walk has passed (it is the answer for the children of that ancestor
+     * too), so the walks of all legends together visit each element once.
+     *
+     * @param  array<int, array{0: DOMElement, 1: ?DOMElement}>  $memo  element object id => [the element, the closest fieldset of its children]
+     */
+    private static function fluxFieldset(DOMElement $legend, array &$memo): ?DOMElement
     {
+        $passed = [];
+        $fieldset = null;
+
         for ($node = $legend->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+            $known = $memo[spl_object_id($node)] ?? null;
+
+            if ($known !== null) {
+                $fieldset = $known[1];
+
+                break;
+            }
+
             $tag = Element::tag($node);
 
             if ($tag === 'fieldset') {
-                return $node;
+                $fieldset = $node;
+
+                break;
             }
 
             if ($tag === 'template' || $tag === 'noscript') {
-                return null;
+                break;
             }
+
+            $passed[] = $node;
         }
 
-        return null;
+        foreach ($passed as $node) {
+            $memo[spl_object_id($node)] = [$node, $fieldset];
+        }
+
+        return $fieldset;
     }
 
     /** The nearest ancestor-or-self with x-data or x-id; null for the document. */
@@ -809,6 +959,7 @@ final class HtmlDocument
         $this->labelBindingForScopes = null;
         $this->siblingIndexes = [];
         $this->fluxNames = null;
+        $this->fluxAriaLabels = [];
         $this->cssParser = null;
 
         return count($victims);
