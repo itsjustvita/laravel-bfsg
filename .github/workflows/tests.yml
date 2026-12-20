@@ -50,6 +50,9 @@ jobs:
         exclude:
           - php: '8.2'
             laravel: '13.*'
+          # Laravel 12 supports PHP up to 8.5: its own code raises PHP 8.6 deprecations.
+          - php: '8.6'
+            laravel: '12.*'
     name: PHP ${{ matrix.php }} - Laravel ${{ matrix.laravel }} - ${{ matrix.stability }} - ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
