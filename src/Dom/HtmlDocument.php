@@ -56,6 +56,9 @@ final class HtmlDocument
     /** @var array<string, ?DOMElement>|null scope key => the scope holding a label that binds `for` (kept, so its object id stays unique) */
     private ?array $labelBindingForScopes = null;
 
+    /** @var array<int, array{0: DOMNode, 1: array<int, int>, 2: list<DOMElement>}> parent object id => [the parent, child object id => 1-based index among its same-name siblings, the children]; parent and children are kept so no object id can be reused while the entry lives */
+    private array $siblingIndexes = [];
+
     private function __construct(
         private DOMDocument $dom,
         private bool $fragment,
@@ -669,6 +672,7 @@ final class HtmlDocument
         $this->duplicateIds = [];
         $this->labelsByFor = null;
         $this->labelBindingForScopes = null;
+        $this->siblingIndexes = [];
         $this->cssParser = null;
 
         return count($victims);
@@ -680,18 +684,39 @@ final class HtmlDocument
         $parts = [];
 
         for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
-            $index = 1;
-
-            for ($sibling = $node->previousSibling; $sibling !== null; $sibling = $sibling->previousSibling) {
-                if ($sibling instanceof DOMElement && $sibling->nodeName === $node->nodeName) {
-                    $index++;
-                }
-            }
-
-            $parts[] = $node->nodeName.'['.$index.']';
+            $parts[] = $node->nodeName.'['.$this->siblingIndex($node).']';
         }
 
         return '/'.implode('/', array_reverse($parts));
+    }
+
+    /** 1-based position of the element among the element siblings of the same name; one pass over the parent's children serves all of them. */
+    private function siblingIndex(DOMElement $node): int
+    {
+        $parent = $node->parentNode;
+
+        if ($parent === null) {
+            return 1;
+        }
+
+        $parentId = spl_object_id($parent);
+
+        if (! isset($this->siblingIndexes[$parentId])) {
+            $seen = [];
+            $indexes = [];
+            $children = [];
+
+            foreach ($parent->childNodes as $child) {
+                if ($child instanceof DOMElement) {
+                    $children[] = $child;
+                    $indexes[spl_object_id($child)] = $seen[$child->nodeName] = ($seen[$child->nodeName] ?? 0) + 1;
+                }
+            }
+
+            $this->siblingIndexes[$parentId] = [$parent, $indexes, $children];
+        }
+
+        return $this->siblingIndexes[$parentId][1][spl_object_id($node)] ?? 1;
     }
 
     /** Quote a value for safe use inside an XPath expression; static so CssParser can use it without a document. */

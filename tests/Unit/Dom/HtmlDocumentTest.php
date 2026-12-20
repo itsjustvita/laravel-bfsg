@@ -527,4 +527,95 @@ class HtmlDocumentTest extends TestCase
 
         $this->assertLessThan(max(PerformanceBudget::seconds(2 * $shallowTime), PerformanceBudget::seconds(0.5)), $deepTime);
     }
+
+    /** A private copy of the selector loop as it was before the per-parent index (3.2.0). */
+    private static function legacySelector(DOMElement $element): string
+    {
+        $parts = [];
+
+        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+            $index = 1;
+
+            for ($sibling = $node->previousSibling; $sibling !== null; $sibling = $sibling->previousSibling) {
+                if ($sibling instanceof DOMElement && $sibling->nodeName === $node->nodeName) {
+                    $index++;
+                }
+            }
+
+            $parts[] = $node->nodeName.'['.$index.']';
+        }
+
+        return '/'.implode('/', array_reverse($parts));
+    }
+
+    public function test_selector_paths_are_unchanged(): void
+    {
+        $html = '<!DOCTYPE html><html lang="en"><head><title>T</title></head><body>'
+            .'<p class="skip">gone</p><p>one</p> text <!-- c --><div class="skip"></div><div id="a"><span>x</span> y <b>b</b><span>z</span><!-- c --><span>w</span></div>'
+            .'<ul><li>1<ul><li>1.1</li><li class="skip">1.2</li><li>1.3</li></ul></li><li>2</li><li class="skip">3</li><li>4</li></ul>'
+            .'<p>two</p><svg viewBox="0 0 1 1"><linearGradient id="g"/><linearGradient id="h"/><path d="M0 0"/><PATH d="M1 1"/></svg>'
+            .'<math><mi>x</mi><mo>+</mo><mi>y</mi></math><p>three</p></body></html>';
+
+        foreach ([[], ['.skip']] as $ignored) {
+            $doc = HtmlDocument::fromHtml($html, ['ignoredSelectors' => $ignored]);
+            $elements = $doc->query('//*');
+            $this->assertGreaterThan(20, count($elements));
+
+            // ask in reverse document order first, so the first call for each parent is for a late sibling
+            foreach (array_reverse($elements) as $element) {
+                $this->assertSame(self::legacySelector($element), $doc->selectorFor($element));
+            }
+
+            foreach ($elements as $element) {
+                $this->assertSame(self::legacySelector($element), $doc->selectorFor($element));
+                $this->assertSame($element, $doc->query($doc->selectorFor($element))[0]);
+            }
+        }
+    }
+
+    public function test_selector_paths_follow_a_tree_that_changed_after_the_first_call(): void
+    {
+        $doc = HtmlDocument::fromHtml('<div><p class="x">a</p><p>b</p><p>c</p></div>');
+        $last = $doc->query('//p')[2];
+
+        $this->assertSame('/div[1]/p[3]', $doc->selectorFor($last));
+
+        $doc->removeMatching(['.x']);
+
+        $this->assertSame('/div[1]/p[2]', $doc->selectorFor($last));
+        $this->assertSame(self::legacySelector($last), $doc->selectorFor($last));
+    }
+
+    #[Group('performance')]
+    public function test_selectors_of_many_sibling_findings_stay_in_budget(): void
+    {
+        $count = 20000;
+        $pages = [
+            'one parent' => '<main>'.str_repeat('<button></button>', $count).'</main>',
+            '200 parents' => '<main>'.str_repeat('<div>'.str_repeat('<button></button>', intdiv($count, 200)).'</div>', 200).'</main>',
+        ];
+
+        foreach ($pages as $name => $body) {
+            $html = '<!DOCTYPE html><html lang="en"><head><title>Siblings</title></head><body>'.$body.'</body></html>';
+            $this->assertLessThan(500000, strlen($html));
+
+            $start = microtime(true);
+            $result = (new Bfsg)->analyze($html, ['ignoredSelectors' => []]);
+            $elapsed = microtime(true) - $start;
+
+            $selectors = array_map(fn ($violation) => $violation->selector, $result->forAnalyzer('forms'));
+            $selectors = array_values(array_filter($selectors));
+
+            $this->assertCount($count, $selectors, $name);
+            $this->assertLessThan(PerformanceBudget::seconds(3.0), $elapsed, sprintf('%s: analysis took %.2f s', $name, $elapsed));
+
+            if ($name === 'one parent') {
+                $this->assertContains('/html[1]/body[1]/main[1]/button[1]', $selectors);
+                $this->assertContains('/html[1]/body[1]/main[1]/button[20000]', $selectors);
+            } else {
+                $this->assertContains('/html[1]/body[1]/main[1]/div[1]/button[1]', $selectors);
+                $this->assertContains('/html[1]/body[1]/main[1]/div[200]/button[100]', $selectors);
+            }
+        }
+    }
 }
