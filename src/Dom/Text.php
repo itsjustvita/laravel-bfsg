@@ -58,6 +58,12 @@ final class Text
         return $text === null || self::normalize($text) === '';
     }
 
+    /** One character of Han, Hiragana, Katakana or Hangul: a word of its own, so length heuristics do not apply. */
+    public static function hasCjk(string $text): bool
+    {
+        return preg_match('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $text) === 1;
+    }
+
     public static function length(string $text): int
     {
         return mb_strlen($text, 'UTF-8');

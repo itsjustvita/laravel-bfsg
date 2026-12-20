@@ -14,9 +14,6 @@ class HeadingAnalyzer extends BaseAnalyzer
 
     private const MAX_CONTENT = 50;
 
-    /** One character of these scripts is a word of its own: the length heuristic does not apply. */
-    private const CJK = '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u';
-
     protected string $key = 'headings';
 
     protected string $description = 'Heading hierarchy and heading text';
@@ -45,7 +42,7 @@ class HeadingAnalyzer extends BaseAnalyzer
                 if ($this->nameMissing($heading)) {
                     $this->report('empty_heading', Severity::Error, '1.3.1', $heading, ['level' => 'h'.$level], related: ['2.4.6']);
                 }
-            } elseif (Text::length($name) < 3 && preg_match(self::CJK, $name) !== 1) {
+            } elseif (Text::length($name) < 3 && ! Text::hasCjk($name)) {
                 $this->report('short_heading', Severity::Notice, '2.4.6', $heading, ['content' => $name]);
             }
 

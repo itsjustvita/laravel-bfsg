@@ -59,4 +59,15 @@ class TextTest extends TestCase
         $this->assertTrue(Text::containsAnyWord('Bericht (PDF, 2 MB)', ['download', 'pdf']));
         $this->assertFalse(Text::containsAnyWord('Bericht', ['download', 'pdf']));
     }
+
+    public function test_has_cjk(): void
+    {
+        foreach (['首页', 'ホーム', 'ニュ', '뉴스', 'ok 홈'] as $text) {
+            $this->assertTrue(Text::hasCjk($text), $text);
+        }
+
+        foreach (['', 'ok', 'Hé', 'Привет', 'مرحبا'] as $text) {
+            $this->assertFalse(Text::hasCjk($text), $text);
+        }
+    }
 }

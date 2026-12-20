@@ -27,15 +27,11 @@ class LinkAnalyzer extends BaseAnalyzer
     private const MAX_LANGUAGE_NAME = 12;
 
     private const NEW_WINDOW_HINTS = [
-        'new window', 'new tab', 'opens in', 'external', 'neues fenster', 'neuem fenster', 'neuer tab',
-        'neuen tab', 'neuem tab', 'öffnet in', 'extern',
+        'new window', 'new tab', 'opens in', 'external', 'extern',
     ];
 
-    /** German phrasings that inflect or take a reflexive ("neuen Reiter", "öffnet sich"), whole words, lower case. */
-    private const NEW_WINDOW_PATTERN = '/(?<![\p{L}\p{N}])(?:neue[nmrs]?\s+(?:fenster|tab|reiter)|öffnet\s+sich)(?![\p{L}\p{N}])/u';
-
-    /** One character of these scripts is a word of its own: the length heuristic does not apply. */
-    private const CJK = '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u';
+    /** German phrasings that inflect or take a reflexive ("neuen Reiter", "öffnet sich", "öffnet in"), whole words, lower case. */
+    private const NEW_WINDOW_PATTERN = '/(?<![\p{L}\p{N}])(?:neue[nmrs]?\s+(?:fenster|tab|reiter)|öffnet\s+(?:sich|in))(?![\p{L}\p{N}])/u';
 
     private const DOCUMENT_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'csv', 'zip'];
 
@@ -90,7 +86,7 @@ class LinkAnalyzer extends BaseAnalyzer
         }
 
         if (in_array($normalized, self::GENERIC_NAMES, true)
-            || (Text::length($normalized) < 3 && preg_match(self::CJK, $normalized) !== 1)) {
+            || (Text::length($normalized) < 3 && ! Text::hasCjk($normalized))) {
             $params = ['text' => Text::truncate($subject, self::MAX_TEXT), 'href' => $href];
 
             if ($this->hasContext($link) || ($this->isPageNumber($normalized) && $this->insideNavigation($link))

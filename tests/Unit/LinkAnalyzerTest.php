@@ -244,7 +244,16 @@ class LinkAnalyzerTest extends AnalyzerTestCase
 
     public function test_german_hint_must_be_whole_words(): void
     {
-        $this->assertHasViolation($this->analyze('<p><a href="/a" target="_blank">Das neuenfenster</a></p>'), 'links.new_window_unannounced');
+        foreach (['Das neuenfenster', 'Unser neuer Tabakladen', 'neue Fensterbank', 'öffnet sichere Seite', 'Tabelle öffnen', 'öffnet individuelle Seite'] as $text) {
+            $this->assertHasViolation($this->analyze('<p><a href="/a" target="_blank">'.$text.'</a></p>'), 'links.new_window_unannounced');
+        }
+    }
+
+    public function test_german_new_tab_phrasings_still_count_as_hint(): void
+    {
+        foreach (['Öffnet in einem neuen Tab', 'neuer Tab', 'neuen Tab', 'neuem Tab', 'in neuem Fenster', 'neues Fenster'] as $text) {
+            $this->assertNoViolation($this->analyze('<p><a href="/a" target="_blank" rel="noopener">'.$text.'</a></p>'), 'links.new_window_unannounced');
+        }
     }
 
     public function test_short_latin_link_text_is_still_non_descriptive(): void

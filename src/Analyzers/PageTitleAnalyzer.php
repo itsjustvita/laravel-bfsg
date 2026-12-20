@@ -12,9 +12,6 @@ class PageTitleAnalyzer extends BaseAnalyzer
 
     private const MAX_LENGTH = 70;
 
-    /** One character of these scripts is a word of its own: the length heuristic does not apply. */
-    private const CJK = '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u';
-
     /** Titles that identify no page (English + German), compared lowercased without trailing punctuation. */
     public const GENERIC_TITLES = [
         'home', 'homepage', 'home page', 'untitled', 'untitled document', 'page', 'new page', 'document', 'welcome',
@@ -68,7 +65,7 @@ class PageTitleAnalyzer extends BaseAnalyzer
 
         $length = Text::length($text);
 
-        if ($length < self::MIN_LENGTH && preg_match(self::CJK, $text) !== 1) {
+        if ($length < self::MIN_LENGTH && ! Text::hasCjk($text)) {
             $this->report('short_title', Severity::Warning, '2.4.2', $title, ['length' => $length]);
         } elseif ($this->isGeneric($text)) {
             $this->report('generic_title', Severity::Warning, '2.4.2', $title, ['title' => $text]);
