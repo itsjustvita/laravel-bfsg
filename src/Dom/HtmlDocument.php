@@ -40,6 +40,15 @@ final class HtmlDocument
     /** Nesting levels of parentheses a media condition is evaluated through; deeper conditions are unknown (viewport). */
     private const MAX_MEDIA_DEPTH = 16;
 
+    /**
+     * The elements of Flux's control classes: the classes that extend the control base class in flux-lite.min.js (checked
+     * 2026-12-20), registered as ui-checkbox, ui-checkbox-group, ui-otp, ui-radio, ui-radio-group, ui-select and
+     * ui-switch. ui-field.isControl() takes them by class, so they count without data-flux-control (the groups are
+     * rendered without it); another ui-* element counts when it carries data-flux-control (Flux Pro's controls, whose
+     * script is not public).
+     */
+    private const FLUX_CONTROLS = ['ui-checkbox', 'ui-checkbox-group', 'ui-otp', 'ui-radio', 'ui-radio-group', 'ui-select', 'ui-switch'];
+
     private ?DOMXPath $xpath = null;
 
     private ?CssParser $cssParser = null;
@@ -339,8 +348,8 @@ final class HtmlDocument
     /**
      * The control and the label of a `ui-field`. ui-field.fieldWalker() visits its subtree in tree order without
      * entering a nested ui-field or the children of a ui-editor; isControl() takes the first input (of any type),
-     * textarea or select, or Flux control element: a `ui-*` element with data-flux-control stands for an instance of
-     * Flux's control class. The label is the first `ui-label` whose closest ui-field this is (one inside a ui-editor
+     * textarea or select, or Flux control element (FLUX_CONTROLS, or another `ui-*` element with data-flux-control).
+     * The label is the first `ui-label` whose closest ui-field this is (one inside a ui-editor
      * too). Template and noscript content is not in the browser's DOM. The walk stops once both are found.
      *
      * @return array{0: ?DOMElement, 1: ?DOMElement}
@@ -363,7 +372,7 @@ final class HtmlDocument
 
             if ($tag === 'ui-label') {
                 $label ??= $element;
-            } elseif ($control === null && ! $inEditor && (in_array($tag, ['input', 'textarea', 'select'], true)
+            } elseif ($control === null && ! $inEditor && (in_array($tag, ['input', 'textarea', 'select'], true) || in_array($tag, self::FLUX_CONTROLS, true)
                 || (str_starts_with($tag, 'ui-') && $element->hasAttribute('data-flux-control')))) {
                 $control = $element;
             }

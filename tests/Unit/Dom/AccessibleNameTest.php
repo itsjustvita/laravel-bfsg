@@ -303,6 +303,26 @@ class AccessibleNameTest extends TestCase
         $this->assertSame('Street', $this->nameOf('<ui-field><ui-field><ui-label>Inner</ui-label><input></ui-field><ui-label>Street</ui-label><input data-t></ui-field>'), 'a nested field keeps its label and control');
     }
 
+    // Ruling R15: flux-lite's control classes are controls by tag, also without data-flux-control (the groups are rendered without it).
+    public function test_flux_group_elements_are_controls_by_tag(): void
+    {
+        foreach (['radio', 'checkbox'] as $kind) {
+            $doc = HtmlDocument::fromHtml('<html><body><ui-field><ui-label>Plan</ui-label>'
+                .'<ui-'.$kind.'-group id="g" data-flux-'.$kind.'-group><ui-field><ui-'.$kind.' id="o" data-flux-control></ui-'.$kind.'><ui-label>Free</ui-label></ui-field></ui-'.$kind.'-group>'
+                .'<input id="i" type="text" name="other"></ui-field></body></html>');
+            $byId = $doc->elementsById();
+
+            $this->assertSame('Plan', AccessibleName::of($byId['g'], $doc), $kind.' group');
+            $this->assertSame('Free', AccessibleName::of($byId['o'], $doc), $kind.' in its own nested field');
+            $this->assertSame('', AccessibleName::of($byId['i'], $doc), 'a native control after the '.$kind.' group');
+        }
+
+        $this->assertSame('Code', $this->nameOf('<ui-field><ui-label>Code</ui-label><ui-otp data-t><input type="text"></ui-otp></ui-field>'), 'ui-otp');
+        $this->assertSame('Notify', $this->nameOf('<ui-field><ui-switch data-t></ui-switch><ui-label>Notify</ui-label></ui-field>'), 'ui-switch');
+        $this->assertSame('Due', $this->nameOf('<ui-field><ui-label>Due</ui-label><ui-date-picker data-t data-flux-control></ui-date-picker></ui-field>'), 'another ui-* element with data-flux-control (Flux Pro)');
+        $this->assertSame('Due', $this->nameOf('<ui-field><ui-label>Due</ui-label><ui-date-picker></ui-date-picker><input data-t></ui-field>'), 'without data-flux-control it is not a control');
+    }
+
     public function test_flux_label_wins_over_aria_label_like_aria_labelledby(): void
     {
         $this->assertSame('Email address', $this->nameOf('<ui-field><ui-label>Email address</ui-label><input data-t type="email" aria-label="Mail" title="E-Mail"></ui-field>'));

@@ -9,6 +9,7 @@ use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
 use ItsJustVita\LaravelBfsg\Severity;
 use ItsJustVita\LaravelBfsg\Tests\Support\AnalyzerTestCase;
 use ItsJustVita\LaravelBfsg\Violation;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class FormAnalyzerTest extends AnalyzerTestCase
 {
@@ -260,6 +261,24 @@ class FormAnalyzerTest extends AnalyzerTestCase
 
         $this->assertSame(['a', 'b', 'c'], array_map(fn (Violation $violation) => $violation->params['name'], $violations));
         $this->assertViolationCount($violations, 'forms.radio_group_missing_legend', 3);
+    }
+
+    /** @return array<string, array{0: string}> Flux group controls, rendered without data-flux-control (ruling R15) */
+    public static function fluxGroups(): array
+    {
+        return [
+            'radio group' => ['<ui-radio-group data-flux-radio-group><ui-field><ui-radio data-flux-control></ui-radio><ui-label>Free</ui-label></ui-field></ui-radio-group>'],
+            'checkbox group' => ['<ui-checkbox-group data-flux-checkbox-group><ui-field><ui-checkbox data-flux-control></ui-checkbox><ui-label>Free</ui-label></ui-field></ui-checkbox-group>'],
+        ];
+    }
+
+    // The group element is the outer field's control: the outer label does not reach a native control after it.
+    #[DataProvider('fluxGroups')]
+    public function test_flux_group_takes_the_label_of_its_field(string $group): void
+    {
+        $violations = $this->analyze('<form><ui-field><ui-label>Plan</ui-label>'.$group.'<input type="text" name="other"></ui-field></form>');
+
+        $this->assertSame(['other'], $this->unlabelled($violations));
     }
 
     // Flux writes aria-labelledby on the first child of a ui-* control only when that child is a button.
