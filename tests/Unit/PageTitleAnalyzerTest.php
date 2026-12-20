@@ -135,4 +135,16 @@ class PageTitleAnalyzerTest extends AnalyzerTestCase
         }
         $this->assertHasViolation($this->analyze($this->titled('Home|Acme')), 'page_title.generic_title', severity: Severity::Notice);
     }
+
+    public function test_short_cjk_title_is_not_short(): void
+    {
+        foreach (['首页', 'ホーム', 'ニュ', '뉴스'] as $text) {
+            $this->assertNoViolation($this->analyze($this->titled($text)), 'page_title.short_title');
+        }
+    }
+
+    public function test_short_latin_title_is_still_short(): void
+    {
+        $this->assertHasViolation($this->analyze($this->titled('Hm')), 'page_title.short_title', severity: Severity::Warning);
+    }
 }

@@ -221,4 +221,41 @@ class LinkAnalyzerTest extends AnalyzerTestCase
         $this->assertNoViolation($violations, 'links.non_descriptive');
         $this->assertHasViolation($violations, 'links.non_descriptive_in_context', severity: Severity::Notice);
     }
+
+    public function test_new_window_without_any_hint_is_still_reported(): void
+    {
+        $html = '<div><a href="/a" target="_blank">Bericht</a><a href="/b" target="_blank" title="Neu">Fenster</a>'
+            .'<a href="/c" target="_blank">Das neue Angebot</a></div>';
+
+        $this->assertViolationCount($this->analyze($html), 'links.new_window_unannounced', 3);
+    }
+
+    public function test_german_new_window_phrasings_announce_the_window(): void
+    {
+        foreach ([
+            'Partner (wird in einem neuen Fenster geöffnet)', 'Partner (öffnet sich in einem neuen Fenster)', 'Partner (neuer Reiter)',
+            'Partner (neuen Tab)', 'Partner (im neuen Reiter)', 'Partner (ÖFFNET SICH)', 'Partner (in neuem Fenster)', 'Partner (neues Fenster)',
+        ] as $text) {
+            $violations = $this->analyze('<p><a href="/a" target="_blank" rel="noopener">'.$text.'</a></p>');
+
+            $this->assertNoViolation($violations, 'links.new_window_unannounced');
+        }
+    }
+
+    public function test_german_hint_must_be_whole_words(): void
+    {
+        $this->assertHasViolation($this->analyze('<p><a href="/a" target="_blank">Das neuenfenster</a></p>'), 'links.new_window_unannounced');
+    }
+
+    public function test_short_latin_link_text_is_still_non_descriptive(): void
+    {
+        $this->assertHasViolation($this->analyze('<div><a href="/a">ok</a></div>'), 'links.non_descriptive');
+    }
+
+    public function test_short_cjk_link_text_is_not_non_descriptive(): void
+    {
+        foreach (['首页', '登录', 'ホーム', 'ログ', '홈', '홈 ok'] as $text) {
+            $this->assertNoViolation($this->analyze('<div><a href="/a">'.$text.'</a></div>'), 'links.non_descriptive');
+        }
+    }
 }

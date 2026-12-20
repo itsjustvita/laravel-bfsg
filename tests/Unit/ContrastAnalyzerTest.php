@@ -1458,4 +1458,32 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertHasViolation($violations, 'contrast.insufficient', element: 'p.text-warning', severity: Severity::Warning);
         $this->assertHasViolation($violations, 'contrast.stylesheets_missing', severity: Severity::Notice);
     }
+
+    // C13 controls: only an exact zero in the base cascade and text without any visible character is skipped.
+    public function test_tiny_nonzero_and_viewport_only_zero_font_size_text_is_measured(): void
+    {
+        foreach ([
+            ['.x{font-size:0.5px;color:#ccc}', '<p class="x">x</p>'],
+            ['@media (min-width:768px){.x{font-size:0}} .x{color:#ccc}', '<p class="x">x</p>'],
+            ['@media (prefers-reduced-motion:reduce){.x{font-size:0}} .x{color:#ccc}', '<p class="x">x</p>'],
+            ['.x{font-size:0;color:#ccc} .x{font-size:16px}', '<p class="x">x</p>'],
+            ['.x{color:#ccc} .x span{font-size:1rem}', '<div style="font-size:0"><p class="x"><span>x</span></p></div>'],
+            ['.x{font-size:0;color:#ccc}', '<p class="x"><span style="font-size:14px;color:#ccc">x</span></p>'],
+        ] as [$css, $body]) {
+            $this->assertHasViolation($this->analyze($this->page($css, $body)), 'contrast.insufficient', severity: Severity::Error);
+        }
+    }
+
+    public function test_text_with_one_visible_letter_next_to_a_zero_width_space_is_measured(): void
+    {
+        $this->assertHasViolation($this->analyze('<p style="color:#ddd">&#8203;a</p>'), 'contrast.insufficient');
+        $this->assertHasViolation($this->analyze('<p style="color:#ddd">a&#8203;</p>'), 'contrast.insufficient');
+    }
+
+    public function test_text_made_only_of_format_characters_and_spaces_is_skipped(): void
+    {
+        foreach (['&#8203;', '&#8203;&#8203;', "&#8203;\u{00A0} &#65279;", '&#8205;', '&#8288;', "\u{2003}&#8203;", '&shy;'] as $text) {
+            $this->assertSame([], $this->analyze('<span style="color:#ddd">'.$text.'</span>'), $text);
+        }
+    }
 }

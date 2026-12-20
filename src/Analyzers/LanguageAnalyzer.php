@@ -11,7 +11,7 @@ class LanguageAnalyzer extends BaseAnalyzer
 {
     private const MAX_CONTENT = 50;
 
-    private const BCP47 = '/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i';
+    private const BCP47 = '/^[a-z]{2,3}(-[a-z0-9]{2,8})*(-[a-wyz0-9](-[a-z0-9]{2,8})+)*(-x(-[a-z0-9]{1,8})+)?$/i';
 
     /** ISO 639-1 two-letter language codes (plus the deprecated iw, in, ji that browsers still map). */
     public const ISO_639_1 = [

@@ -103,4 +103,17 @@ class HeadingAnalyzerTest extends AnalyzerTestCase
         $this->assertTrue(mb_check_encoding($violation->params['content'], 'UTF-8'));
         $this->assertLessThanOrEqual(50, mb_strlen($violation->params['content']));
     }
+
+    public function test_short_cjk_heading_is_not_short(): void
+    {
+        foreach (['新闻', 'ホーム', 'ニュ', '뉴스'] as $text) {
+            $this->assertNoViolation($this->analyze('<h1>'.$text.'</h1>'), 'headings.short_heading');
+        }
+    }
+
+    public function test_short_latin_heading_is_still_short(): void
+    {
+        $this->assertHasViolation($this->analyze('<h1>Hi</h1>'), 'headings.short_heading', element: 'h1');
+        $this->assertHasViolation($this->analyze('<h1>Hé</h1>'), 'headings.short_heading', element: 'h1');
+    }
 }

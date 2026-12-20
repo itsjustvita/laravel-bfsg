@@ -142,4 +142,24 @@ class LanguageAnalyzerTest extends AnalyzerTestCase
 
         $this->assertNoViolation($this->analyze($html), 'language.possible_language_change');
     }
+
+    public function test_lang_values_keep_their_result_without_extensions(): void
+    {
+        foreach (['en-UK', 'deu', 'eng', 'de-DE', 'zh-Hans-CN'] as $lang) {
+            $this->assertNoViolation($this->analyze('<html lang="'.$lang.'"><body><p>x</p></body></html>'), 'language.invalid_lang');
+        }
+
+        foreach (['x', 'en--US', 'de_DE', 'en-', 'en-u', 'en-u-', 'en-a-b', 'en-x', 'en-x-', 'en-x-abcdefghi', 'en-u-abcdefghi', 'e'] as $lang) {
+            $this->assertHasViolation($this->analyze('<html lang="'.$lang.'"><body><p>x</p></body></html>'), 'language.invalid_lang');
+        }
+    }
+
+    public function test_extension_and_private_use_subtags_are_valid(): void
+    {
+        foreach (['de-DE-u-co-phonebk', 'en-x-pirate', 'EN-X-PIRATE', 'en-US-u-ca-gregory-nu-latn', 'de-t-en', 'en-a-bbb-x-a-b'] as $lang) {
+            $violations = $this->analyze('<html lang="'.$lang.'"><body><p>x</p></body></html>');
+
+            $this->assertNoViolation($violations, 'language.invalid_lang');
+        }
+    }
 }

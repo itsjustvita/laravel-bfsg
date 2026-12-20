@@ -22,6 +22,9 @@ class ContrastAnalyzer extends BaseAnalyzer
     /** Exempt style chains remembered per document (16-byte keys); beyond it, exemption is checked per element. */
     private const MAX_EXEMPT_CHAINS = 5000;
 
+    /** Text without a visible character: only format characters (zero-width space and joiners, soft hyphen) and separators. */
+    private const INVISIBLE_TEXT = '/^[\p{Cf}\p{Z}\s]+$/u';
+
     /** Attributes always in the style chain: the cascade reads `class` and `style`, Element::isNotRendered() `hidden`. */
     private const CHAIN_ATTRIBUTES = ['class', 'style', 'hidden'];
 
@@ -90,7 +93,9 @@ class ContrastAnalyzer extends BaseAnalyzer
         $truncated = false;
 
         foreach ($this->query(self::UNRENDERED_TEXT_QUERY) as $element) {
-            if (in_array(Element::tag($element), self::SKIPPED_TAGS, true) || $this->ownText($element) === '') {
+            $text = in_array(Element::tag($element), self::SKIPPED_TAGS, true) ? '' : $this->ownText($element);
+
+            if ($text === '' || preg_match(self::INVISIBLE_TEXT, $text) === 1) {
                 continue;
             }
 
