@@ -49,6 +49,9 @@ final class HtmlDocument
      */
     private const FLUX_CONTROLS = ['ui-checkbox', 'ui-checkbox-group', 'ui-otp', 'ui-radio', 'ui-radio-group', 'ui-select', 'ui-switch'];
 
+    /** Characters of a ui-otp label template that are read; one template is shared by every input of the element. */
+    private const MAX_FLUX_LABEL_TEMPLATE = 200;
+
     private ?DOMXPath $xpath = null;
 
     private ?CssParser $cssParser = null;
@@ -71,7 +74,7 @@ final class HtmlDocument
     /** @var array<int, array{0: DOMElement, 1: DOMElement}>|null named element object id => [the element, the ui-label or ui-legend that names it]; both are kept, so no object id can be reused while the entry lives */
     private ?array $fluxNames = null;
 
-    /** @var array<int, array{0: DOMElement, 1: string}> one-time-code input object id => [the input, the aria-label ui-otp gives it]; built together with the label lookup (buildFlux()) */
+    /** @var array<int, array{0: DOMElement, 1: DOMElement, 2: int, 3: int}> one-time-code input object id => [the input, its ui-otp, its position, the number of inputs]; built together with the label lookup (buildFlux()), the label text is made on request */
     private array $fluxAriaLabels = [];
 
     private function __construct(
@@ -346,7 +349,16 @@ final class HtmlDocument
         $this->buildFlux();
         $entry = $this->fluxAriaLabels[spl_object_id($element)] ?? null;
 
-        return $entry !== null && $entry[0] === $element ? $entry[1] : null;
+        if ($entry === null || $entry[0] !== $element) {
+            return null;
+        }
+
+        // Built on request and from a bounded template: one long template times thousands of inputs must not be kept.
+        [, $owner, $position, $total] = $entry;
+        $template = mb_substr($owner->getAttribute('data-flux-input-aria-label'), 0, self::MAX_FLUX_LABEL_TEMPLATE);
+        $label = self::replaceFirst($template !== '' ? $template : 'Character {current} of {total}', '{current}', (string) $position);
+
+        return self::replaceFirst($label, '{total}', (string) $total);
     }
 
     /**
@@ -494,9 +506,7 @@ final class HtmlDocument
 
         foreach ($inputs as [$input, $number, $key]) {
             [$owner, $before, $after] = $otps[$key];
-            $template = $owner->getAttribute('data-flux-input-aria-label');
-            $label = self::replaceFirst($template !== '' ? $template : 'Character {current} of {total}', '{current}', (string) ($number - $before));
-            $this->fluxAriaLabels[spl_object_id($input)] = [$input, self::replaceFirst($label, '{total}', (string) ($after - $before))];
+            $this->fluxAriaLabels[spl_object_id($input)] = [$input, $owner, $number - $before, $after - $before];
         }
     }
 

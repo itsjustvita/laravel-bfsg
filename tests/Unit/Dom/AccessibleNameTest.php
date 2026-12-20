@@ -379,6 +379,22 @@ class AccessibleNameTest extends TestCase
         $this->assertTrue($this->dynamic('<span id="lg" x-text="t"></span><fieldset data-t><ui-legend id="lg">Ship</ui-legend></fieldset>'));
     }
 
+    // One template is shared by every input of a ui-otp: only a bounded part of it is read, and no label is stored per input.
+    public function test_a_long_flux_otp_template_is_bounded_and_not_stored_per_input(): void
+    {
+        $template = str_repeat('a', 100000).' {current} of {total}';
+        $html = '<ui-otp data-flux-control data-flux-input-aria-label="'.$template.'">'.str_repeat('<input data-flux-otp-input>', 1999).'<input data-t data-flux-otp-input></ui-otp>';
+        $document = HtmlDocument::fromHtml($html);
+        $input = $document->query('//*[@data-t]')[0];
+
+        $before = memory_get_usage();
+        $name = AccessibleName::of($input, $document);
+        $grown = memory_get_usage() - $before;
+
+        $this->assertSame(str_repeat('a', 200), $name);
+        $this->assertLessThan(8 * 1024 * 1024, $grown, 'the lookup of 2 000 inputs holds no copy of the 100 KB template per input');
+    }
+
     // Ruling R16: ui-otp.mount() gives each [data-flux-otp-input] descendant an aria-label from its template.
     public function test_flux_otp_inputs_get_the_aria_label_the_script_sets(): void
     {
