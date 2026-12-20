@@ -4,6 +4,7 @@ namespace ItsJustVita\LaravelBfsg\Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Models\BfsgReport;
 use ItsJustVita\LaravelBfsg\Tests\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -117,11 +118,20 @@ class BfsgHistoryCommandTest extends TestCase
             ->save();
     }
 
+    /** @return list<string> the analyzers of a run without --only/--except, sorted like the stored list */
+    private function fullSet(): array
+    {
+        $keys = app(Bfsg::class)->keys();
+        sort($keys);
+
+        return $keys;
+    }
+
     public function test_trend_line_compares_only_runs_with_the_same_analyzers(): void
     {
-        $this->storeRun(70, '2026-01-01 10:00', ['headings', 'images']);
+        $this->storeRun(70, '2026-01-01 10:00', $this->fullSet());
         $this->storeRun(100, '2026-02-01 10:00', ['headings']);
-        $this->storeRun(80, '2026-03-01 10:00', ['headings', 'images']);
+        $this->storeRun(80, '2026-03-01 10:00', $this->fullSet());
 
         $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
             ->assertSuccessful()
@@ -133,16 +143,47 @@ class BfsgHistoryCommandTest extends TestCase
             ->expectsOutputToContain('Trend: improved by 10 points');
     }
 
-    public function test_rows_without_analyzers_count_as_full_runs(): void
+    public function test_rows_stored_before_3_2_count_as_full_runs(): void
     {
         $this->storeRun(60, '2026-01-01 10:00', null);
-        $this->storeRun(100, '2026-02-01 10:00', ['headings']);
-        $this->storeRun(75, '2026-03-01 10:00', ['headings', 'images']);
-        $this->storeRun(50, '2026-04-01 10:00', null);
+        $this->storeRun(70, '2026-02-01 10:00', null);
+        $this->storeRun(90, '2026-03-01 10:00', $this->fullSet());
 
         $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
             ->assertSuccessful()
-            ->expectsOutputToContain('Trend: declined by 10 points');
+            ->expectsTable(['Date', 'Score', 'Grade', 'Violations'], [
+                ['2026-01-01 10:00', '60%', 'C', 1],
+                ['2026-02-01 10:00', '70%', 'C', 1],
+                ['2026-03-01 10:00', '90%', 'C', 1],
+            ])
+            ->expectsOutputToContain('Trend: improved by 30 points');
+    }
+
+    public function test_a_partial_run_after_old_rows_is_marked_and_not_compared_with_them(): void
+    {
+        $this->storeRun(60, '2026-01-01 10:00', null);
+        $this->storeRun(60, '2026-02-01 10:00', null);
+        $this->storeRun(100, '2026-03-01 10:00', ['headings']);
+
+        $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
+            ->assertSuccessful()
+            ->expectsTable(['Date', 'Score', 'Grade', 'Violations', 'Analyzers'], [
+                ['2026-01-01 10:00', '60%', 'C', 1, ''],
+                ['2026-02-01 10:00', '60%', 'C', 1, ''],
+                ['2026-03-01 10:00', '100%', 'C', 1, 'partial: headings'],
+            ])
+            ->doesntExpectOutputToContain('Trend');
+    }
+
+    public function test_trend_of_partial_runs_names_the_set(): void
+    {
+        $this->storeRun(60, '2026-01-01 10:00', null);
+        $this->storeRun(50, '2026-02-01 10:00', ['headings']);
+        $this->storeRun(80, '2026-03-01 10:00', ['headings']);
+
+        $this->artisan('bfsg:history', ['--url' => 'https://example.com', '--trend' => true])
+            ->assertSuccessful()
+            ->expectsOutputToContain('Trend (headings): improved by 30 points');
     }
 
     public function test_trend_over_runs_without_analyzers_has_no_extra_column(): void
