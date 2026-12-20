@@ -37,9 +37,9 @@ tests/Live/setup.sh "$PWD" /tmp/bfsg-live-app
 tests/Live/smoke.sh /tmp/bfsg-live-app
 ```
 
-For the browser step, install the Playwright version CI pins (`PLAYWRIGHT_VERSION` in `.github/workflows/tests.yml`) into the application first: `npm install --no-save playwright@1.60.0 && npx playwright install chromium` in `/tmp/bfsg-live-app`, then run the smoke test with `BFSG_LIVE_BROWSER=required`.
+For the browser step, install the Playwright version CI pins (`PLAYWRIGHT_VERSION` in `.github/workflows/tests.yml`) into the application first: `npm install --no-save playwright@1.66.1 && npx playwright install chromium` in `/tmp/bfsg-live-app`, then run the smoke test with `BFSG_LIVE_BROWSER=required`.
 
-CI runs PHPUnit for PHP 8.2–8.5 with Laravel 12 and 13, Pint, and the live smoke test on every push and pull request.
+CI runs PHPUnit for PHP 8.2–8.6 with Laravel 12 and 13 (PHP 8.6 with Laravel 13 only), Pint, and the live smoke test on every push and pull request.
 
 ## Pull requests
 
