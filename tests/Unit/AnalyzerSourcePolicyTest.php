@@ -50,6 +50,17 @@ class AnalyzerSourcePolicyTest extends TestCase
         }
     }
 
+    public function test_the_package_calls_no_function_deprecated_in_php_8_6(): void
+    {
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__.'/../../src', \FilesystemIterator::SKIP_DOTS));
+
+        foreach ($files as $file) {
+            if ($file->getExtension() === 'php') {
+                $this->assertDoesNotMatchRegularExpression('/\bspl_object_hash\s*\(/', (string) file_get_contents($file->getPathname()), $file->getFilename().': spl_object_hash() is deprecated since PHP 8.6, use spl_object_id()');
+            }
+        }
+    }
+
     public function test_every_registered_analyzer_declares_rules_and_a_description(): void
     {
         foreach (Bfsg::ANALYZERS as $key => $class) {

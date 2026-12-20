@@ -5601,9 +5601,9 @@ class CssParser
     private function nodeKey(DOMElement $element): string
     {
         try {
-            return $element->getNodePath() ?? spl_object_hash($element);
+            return $element->getNodePath() ?? '#'.spl_object_id($element);
         } catch (Throwable) {
-            return spl_object_hash($element);
+            return '#'.spl_object_id($element);
         }
     }
 }
