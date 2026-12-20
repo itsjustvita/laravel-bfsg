@@ -68,13 +68,53 @@ class SemanticHTMLAnalyzer extends BaseAnalyzer
     protected function checkLists(): void
     {
         foreach ($this->queryVisible('//ul|//ol') as $list) {
-            // A template child (Alpine x-for, Vue v-for, a vanilla row template) or bound content fills the list in the browser.
-            if ($this->query('./li', $list) !== [] || $this->isLikelyDynamic($list) || $this->hasTemplateChild($list) || $this->hasBoundContent($list)) {
+            if ($this->query('./li', $list) !== [] || $this->isLikelyDynamic($list) || $this->hasTemplateChild($list) || $this->hasFrameworkAttribute($list)) {
                 continue;
             }
 
             $this->report('empty_list', Severity::Notice, '1.3.1', $list, ['tag' => Element::tag($list)]);
         }
+    }
+
+    /**
+     * In a document that is not rendered: a `template` child (Alpine x-for, Vue v-for, a vanilla row template), whose
+     * content a script renders into the list.
+     */
+    private function hasTemplateChild(DOMElement $list): bool
+    {
+        if ($this->document->isRendered()) {
+            return false;
+        }
+
+        foreach ($list->childNodes as $child) {
+            if ($child instanceof DOMElement && Element::tag($child) === 'template') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * In a document that is not rendered: an attribute of Alpine, Livewire or Vue on the list (a name starting with x-,
+     * wire:, v- or :, as `x-data`, `wire:poll`, `v-show`, `:class`; bound content such as x-text included) marks it as
+     * likely filled in the browser, like the class and data-* hints of isLikelyDynamic().
+     */
+    private function hasFrameworkAttribute(DOMElement $list): bool
+    {
+        if ($this->document->isRendered()) {
+            return false;
+        }
+
+        foreach ($list->attributes as $attribute) {
+            $name = strtolower($attribute->nodeName);
+
+            if (str_starts_with($name, 'x-') || str_starts_with($name, 'wire:') || str_starts_with($name, 'v-') || str_starts_with($name, ':')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function checkButtons(): void

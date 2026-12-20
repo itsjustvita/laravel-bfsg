@@ -230,12 +230,12 @@ final class AccessibleName
     }
 
     /**
-     * fromLabel() with bindings: the control binds id while a label that binds `for` sits in its scope, or a label that
-     * names it (by a static `for` or by wrapping) has bound content.
+     * fromLabel() with bindings: the control binds id while a label that binds `for` and could name it sits in its scope,
+     * or a label that names it (by a static `for` or by wrapping) has bound content.
      */
     private static function labelIsDynamic(DOMElement $control, HtmlDocument $document, bool $firstLabelableOnly = false): bool
     {
-        if (Element::binds($control, 'id') && $document->scopeHasLabelBindingFor($control)) {
+        if (Element::binds($control, 'id') && $document->scopeHasLabelBindingFor($control, self::labelCanName(...))) {
             return true;
         }
 
@@ -254,6 +254,19 @@ final class AccessibleName
         return $ancestor !== null
             && (! $firstLabelableOnly || self::firstLabelable($ancestor) === $control)
             && self::contentIsDynamic($ancestor, false, $control);
+    }
+
+    /**
+     * Whether a label that binds `for` could name the control it points at: its content as content() reads it, without
+     * the control it wraps when that control binds id (the likely target), is non-empty or bound. An empty label, or one
+     * that holds only an aria-hidden icon, names nothing.
+     */
+    private static function labelCanName(DOMElement $label): bool
+    {
+        $wrapped = self::firstLabelable($label);
+        $skip = $wrapped !== null && Element::binds($wrapped, 'id') ? $wrapped : null;
+
+        return self::content($label, false, $skip) !== '' || self::contentIsDynamic($label, false, $skip);
     }
 
     /** childText() with bindings: the first $tag child has bound content. */
@@ -339,16 +352,16 @@ final class AccessibleName
     }
 
     /**
-     * The leaves of content(): an image that binds alt, an svg whose title is bound; inside a template also the static
-     * alt, svg title or button value it renders.
+     * The leaves of content(): an image that binds alt, an svg whose title is bound, a submit, reset or button input that
+     * binds value; inside a template also the static alt, svg title or button value it renders.
      */
     private static function childIsNamed(DOMElement $child, bool $templated): bool
     {
         return match (Element::tag($child)) {
             'img', 'area' => Element::binds($child, 'alt') || ($templated && Text::normalize($child->getAttribute('alt')) !== ''),
             'svg' => self::childIsDynamic($child, 'title') || ($templated && self::childText($child, 'title') !== ''),
-            'input' => $templated && in_array(Element::enumAttr($child, 'type'), ['submit', 'reset', 'button'], true)
-                && Text::normalize($child->getAttribute('value')) !== '',
+            'input' => in_array(Element::enumAttr($child, 'type'), ['submit', 'reset', 'button'], true)
+                && (Element::binds($child, 'value') || ($templated && Text::normalize($child->getAttribute('value')) !== '')),
             default => false,
         };
     }

@@ -258,19 +258,30 @@ final class HtmlDocument
     }
 
     /**
-     * Whether a `<label>` that binds `for` (Element::binds()) sits in the Alpine scope of $element: its nearest
-     * ancestor-or-self with x-data or x-id, or the document when there is none. The scopes are collected in one pass
-     * over the labels, once per document; a lookup walks the ancestors of $element only.
+     * Whether a `<label>` that binds `for` (Element::binds()) and that $counts accepts sits in the Alpine scope of
+     * $element: its nearest ancestor-or-self with x-data or x-id, or the document when there is none. The scopes are
+     * collected in one pass over the labels, once per document: $counts is asked at most once per label, while the
+     * lookup is built (the first call decides); a lookup walks the ancestors of $element only.
+     *
+     * @internal used by AccessibleName::isDynamic(), not part of the public API
+     *
+     * @param  callable(DOMElement): bool  $counts  whether a label that binds `for` could name a control
      */
-    public function scopeHasLabelBindingFor(DOMElement $element): bool
+    public function scopeHasLabelBindingFor(DOMElement $element, callable $counts): bool
     {
         if ($this->labelBindingForScopes === null) {
             $this->labelBindingForScopes = [];
 
             foreach ($this->query('//label') as $label) {
-                if (Element::binds($label, 'for')) {
-                    $scope = self::bindingScope($label);
-                    $this->labelBindingForScopes[self::scopeKey($scope)] = $scope;
+                if (! Element::binds($label, 'for')) {
+                    continue;
+                }
+
+                $scope = self::bindingScope($label);
+                $key = self::scopeKey($scope);
+
+                if (! array_key_exists($key, $this->labelBindingForScopes) && $counts($label)) {
+                    $this->labelBindingForScopes[$key] = $scope;
                 }
             }
         }

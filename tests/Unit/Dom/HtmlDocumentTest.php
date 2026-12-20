@@ -2,6 +2,7 @@
 
 namespace ItsJustVita\LaravelBfsg\Tests\Unit\Dom;
 
+use DOMElement;
 use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
 use ItsJustVita\LaravelBfsg\Tests\Support\PerformanceBudget;
@@ -58,23 +59,48 @@ class HtmlDocumentTest extends TestCase
             .'<input id="in5"><input x-data="{}" id="in6">'
             .'</body></html>');
         $byId = $doc->elementsById();
+        $all = fn (DOMElement $label): bool => true;
 
-        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['in1']), 'x-id scope with a label that binds for');
-        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['s1']), 'the scope element itself');
-        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in2']), 'x-data scope without one');
-        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in3']));
-        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in4']), 'the label is in the enclosing scope, not the nearest');
-        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in5']), 'no label binds for in the document scope');
-        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in6']), 'the control is its own scope');
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['in1'], $all), 'x-id scope with a label that binds for');
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['s1'], $all), 'the scope element itself');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in2'], $all), 'x-data scope without one');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in3'], $all));
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in4'], $all), 'the label is in the enclosing scope, not the nearest');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in5'], $all), 'no label binds for in the document scope');
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in6'], $all), 'the control is its own scope');
 
         $document = HtmlDocument::fromHtml('<body><label :for="x" class="gone">A</label><input id="i"></body>');
         $input = $document->elementsById()['i'];
 
-        $this->assertTrue($document->scopeHasLabelBindingFor($input), 'the document is the scope');
+        $this->assertTrue($document->scopeHasLabelBindingFor($input, $all), 'the document is the scope');
 
         $document->removeMatching(['.gone']);
 
-        $this->assertFalse($document->scopeHasLabelBindingFor($input), 'the lookup is rebuilt after elements are removed');
+        $this->assertFalse($document->scopeHasLabelBindingFor($input, $all), 'the lookup is rebuilt after elements are removed');
+    }
+
+    public function test_scope_has_label_binding_for_asks_the_predicate_once_per_label_while_it_is_built(): void
+    {
+        $doc = HtmlDocument::fromHtml('<html><body>'
+            .'<div x-data="{}"><label :for="a" class="no">A</label><input id="in1"></div>'
+            .'<div x-data="{}"><label :for="b" class="no">B</label><label :for="c" class="yes">C</label><input id="in2"></div>'
+            .'<div x-data="{}"><label :for="d" class="yes">D</label><label :for="e" class="yes">E</label><input id="in3"><input id="in4"></div>'
+            .'<label for="f" class="yes">F</label><input id="in5">'
+            .'</body></html>');
+        $byId = $doc->elementsById();
+        $asked = [];
+        $counts = function (DOMElement $label) use (&$asked): bool {
+            $asked[] = $label->textContent;
+
+            return $label->getAttribute('class') === 'yes';
+        };
+
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in1'], $counts), 'the only label in the scope does not count');
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['in2'], $counts), 'another label in the scope counts');
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['in3'], $counts));
+        $this->assertTrue($doc->scopeHasLabelBindingFor($byId['in4'], $counts));
+        $this->assertFalse($doc->scopeHasLabelBindingFor($byId['in5'], $counts), 'a static for is no binding');
+        $this->assertSame(['A', 'B', 'C', 'D'], $asked, 'asked once per label that binds for, until its scope counts');
     }
 
     public function test_blank_input_yields_empty_document(): void
@@ -314,7 +340,7 @@ class HtmlDocumentTest extends TestCase
             $max = max($max, $depth);
 
             foreach ($node->childNodes as $child) {
-                if ($child instanceof \DOMElement) {
+                if ($child instanceof DOMElement) {
                     $stack[] = [$child, $depth + 1];
                 }
             }

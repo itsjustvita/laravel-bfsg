@@ -62,18 +62,20 @@ class BindingsTest extends TestCase
         ['<ul{a}></ul>', 'semantic.empty_list', 'ul'],
     ];
 
-    private function assertElementsKeepTheirFindings(string $attributes, string $image = '', string $link = ''): void
+    /** @param  list<string>  $without  keys of ELEMENTS left out */
+    private function assertElementsKeepTheirFindings(string $attributes, string $image = '', string $link = '', array $without = []): void
     {
+        $elements = array_values(array_filter(self::ELEMENTS, fn (array $element) => ! in_array($element[1], $without, true)));
         $html = '';
 
-        foreach (self::ELEMENTS as [$element]) {
+        foreach ($elements as [$element]) {
             $html .= str_replace(['{a}', '{img}', '{link}'], [$attributes, $image, $link], $element);
         }
 
         foreach ([[], ['rendered' => true]] as $options) {
             $violations = $this->violations('<div>'.$html.'</div>', $options);
 
-            foreach (self::ELEMENTS as [, $key, $element]) {
+            foreach ($elements as [, $key, $element]) {
                 $this->assertFinding($violations, $key, $element);
             }
         }
@@ -86,13 +88,37 @@ class BindingsTest extends TestCase
         $this->assertElementsKeepTheirFindings('');
     }
 
+    // The list is left out: any framework attribute marks a list as likely dynamic (ruling R5, test_framework_attributes_make_a_list_dynamic).
     public function test_unrelated_bindings_do_not_exempt(): void
     {
         $this->assertElementsKeepTheirFindings(
             ' :class="x" x-bind:class="x" @click="go()" x-on:click="go()" wire:click="go" x-show="open" x-data="{}" :type="t"',
             ' :src="u"',
             ' :href="u"',
+            ['semantic.empty_list'],
         );
+    }
+
+    // Ruling R8: a label that binds `for` exempts a bound-id control only when the label could name something.
+    public function test_a_label_that_binds_for_but_names_nothing_does_not_exempt(): void
+    {
+        $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"></label><input type="text" :id="i"></div>'), 'forms.control_missing_label', 'input');
+        $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"><svg aria-hidden="true"></svg></label><input type="search" :id="i"></div>'), 'forms.control_missing_label', 'input');
+        $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"><select :id="i"><option>A</option></select></label></div>'), 'forms.control_missing_label', 'select');
+    }
+
+    public function test_a_button_input_without_a_value_does_not_name_its_link(): void
+    {
+        $this->assertFinding($this->violations('<div><a href="/x"><input type="button"></a></div>'), 'links.missing_name', 'a');
+        $this->assertFinding($this->violations('<div><a href="/x"><input type="text" :value="v"></a></div>'), 'links.missing_name', 'a');
+    }
+
+    public function test_lists_without_framework_attributes_keep_their_result(): void
+    {
+        $this->assertFinding($this->violations('<div><ul class="list"></ul></div>'), 'semantic.empty_list', 'ul.list');
+        $this->assertNoFinding($this->violations('<div><ul data-foo></ul></div>'), ['semantic.empty_list']);
+        $this->assertFinding($this->violations('<div><ul x-data="{}"></ul></div>', ['rendered' => true]), 'semantic.empty_list', 'ul');
+        $this->assertFinding($this->violations('<div><ul wire:poll><template x-for="i in items"><li x-text="i"></li></template></ul></div>', ['rendered' => true]), 'semantic.empty_list', 'ul');
     }
 
     public function test_a_binding_on_another_element_does_not_exempt(): void
@@ -133,10 +159,12 @@ class BindingsTest extends TestCase
         $this->assertFinding($violations, 'images.suspicious_alt', 'img');
     }
 
-    // Livewire renders on the server: wire:poll binds no content, so an empty list stays empty (D2 lists rule).
-    public function test_livewire_poll_alone_does_not_make_a_list_dynamic(): void
+    // Ruling R5 (audit §A19): an x-, wire:, v- or : attribute on the list marks it as likely filled in the browser.
+    public function test_framework_attributes_make_a_list_dynamic(): void
     {
-        $this->assertFinding($this->violations('<div><ul wire:poll></ul></div>'), 'semantic.empty_list', 'ul');
+        $html = '<div><ul wire:poll></ul><ul x-data="{ items: [] }"></ul><ol v-show="open"></ol><ul :class="c"></ul><ul @click="go()"></ul></div>';
+
+        $this->assertNoFinding($this->violations($html), ['semantic.empty_list']);
     }
 
     // Step 2.
@@ -200,7 +228,8 @@ class BindingsTest extends TestCase
     {
         $html = '<div><a href="/p"><span x-text="user.name"></span></a>'
             .'<button type="button"><img :alt="t" src="i.png"></button>'
-            .'<h2><template x-if="t"><span x-text="t"></span></template></h2></div>';
+            .'<h2><template x-if="t"><span x-text="t"></span></template></h2>'
+            .'<a href="/x"><input type="button" :value="v"></a></div>';
 
         $this->assertNoFinding($this->violations($html), self::MISSING_NAME_KEYS);
     }

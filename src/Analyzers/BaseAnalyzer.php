@@ -129,7 +129,8 @@ abstract class BaseAnalyzer implements Analyzer
      * Bindings (D2). In a document that is not rendered, an attribute that Alpine, Vue or Livewire bind counts as present
      * with an unknown value and bound content as non-empty with unknown text: a check for a MISSING or EMPTY name,
      * attribute or content asks these helpers. In a rendered document (bfsg:check --browser) the bindings are evaluated
-     * and the helpers see the DOM only. Analyzers never read isRendered() or the binding attributes themselves.
+     * and the helpers see the DOM only. Analyzers use these helpers instead of reading isRendered() or the binding
+     * attributes themselves; the one exception is SemanticHTMLAnalyzer's empty-list heuristic.
      */
 
     /** The accessible name is empty and, in a document that is not rendered, no binding could supply it (AccessibleName::isDynamic()). */
@@ -165,22 +166,6 @@ abstract class BaseAnalyzer implements Analyzer
     protected function hasBoundContent(DOMElement $element): bool
     {
         return ! $this->document->isRendered() && Element::hasBoundContent($element);
-    }
-
-    /** A `template` child, whose content a script renders into the element, in a document that is not rendered. */
-    protected function hasTemplateChild(DOMElement $element): bool
-    {
-        if ($this->document->isRendered()) {
-            return false;
-        }
-
-        foreach ($element->childNodes as $child) {
-            if ($child instanceof DOMElement && Element::tag($child) === 'template') {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     protected function ownText(DOMElement $element): string

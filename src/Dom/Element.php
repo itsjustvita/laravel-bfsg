@@ -104,7 +104,11 @@ final class Element
         return false;
     }
 
-    /** The element itself carries the hidden attribute or an inline display:none / visibility:hidden declaration. */
+    /**
+     * The element itself carries the hidden attribute or an inline display:none / visibility:hidden declaration.
+     *
+     * @internal shared with AccessibleName, not part of the public API
+     */
     public static function hidesItself(DOMElement $element): bool
     {
         return $element->hasAttribute('hidden') || preg_match(self::HIDDEN_STYLE, strtolower($element->getAttribute('style'))) === 1;
@@ -204,13 +208,21 @@ final class Element
         return false;
     }
 
-    /** x-text, x-html, v-text, v-html or wire:text: a script sets the element's text or markup. */
+    /**
+     * x-text, x-html, v-text, v-html or wire:text: a script sets the element's text or markup.
+     *
+     * @internal shared with AccessibleName, not part of the public API
+     */
     public static function bindsContent(DOMElement $element): bool
     {
         return self::hasAnyAttribute($element, self::CONTENT_BINDINGS);
     }
 
-    /** A `template` with x-for, x-if, v-for or v-if: a script renders its content into the template's parent. */
+    /**
+     * A `template` with x-for, x-if, v-for or v-if: a script renders its content into the template's parent.
+     *
+     * @internal shared with AccessibleName, not part of the public API
+     */
     public static function isRenderingTemplate(DOMElement $element): bool
     {
         return self::tag($element) === 'template' && self::hasAnyAttribute($element, self::TEMPLATE_DIRECTIVES);

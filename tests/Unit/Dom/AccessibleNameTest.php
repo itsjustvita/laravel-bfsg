@@ -192,6 +192,8 @@ class AccessibleNameTest extends TestCase
         $this->assertTrue($this->dynamic('<a data-t href="/"><span><b wire:text="t"></b></span></a>'), 'in a descendant');
         $this->assertTrue($this->dynamic('<button data-t><span :aria-label="t"></span></button>'), 'a descendant binds aria-label');
         $this->assertTrue($this->dynamic('<button data-t><img src="i.png" :alt="t"></button>'), 'a descendant image binds alt');
+        $this->assertTrue($this->dynamic('<a data-t href="/x"><input type="button" :value="v"></a>'), 'a descendant button input binds value');
+        $this->assertTrue($this->dynamic('<label for="a"><input type="submit" x-bind:value="v"></label><input data-t id="a">'), 'a submit input in the label');
         $this->assertTrue($this->dynamic('<a data-t href="/"><svg><title x-text="t"></title></svg></a>'), 'a descendant svg title');
         $this->assertTrue($this->dynamic('<h2 data-t><template x-if="t"><span x-text="t"></span></template></h2>'), 'a template renders into it');
         $this->assertTrue($this->dynamic('<button data-t><template x-if="open">Close</template><template v-if="!open"><span>Open</span></template></button>'), 'text a template renders');
@@ -213,6 +215,8 @@ class AccessibleNameTest extends TestCase
         $this->assertFalse($this->dynamic('<a data-t href="/"><template x-if="t"><img src="a.png" alt=""></template></a>'), 'a template that renders a decorative image');
         $this->assertFalse($this->dynamic('<a data-t href="/"><script x-text="t"></script></a>'));
         $this->assertFalse($this->dynamic('<button data-t><img src="i.png" :src="t"></button>'), 'a descendant image binds another attribute');
+        $this->assertFalse($this->dynamic('<a data-t href="/x"><input type="button"></a>'), 'a button input without a value');
+        $this->assertFalse($this->dynamic('<a data-t href="/x"><input type="text" :value="v"></a>'), 'the value of a text field names nothing');
         $this->assertFalse($this->dynamic('<button data-t><svg :viewbox="t"><title></title></svg></button>'));
     }
 
@@ -238,6 +242,17 @@ class AccessibleNameTest extends TestCase
         $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f">Name</label><input data-t id="n"></div>'), 'the control does not bind id');
         $this->assertFalse($this->dynamic('<div x-data="{}"><label for="f">Name</label><input data-t :id="f"></div>'), 'the label does not bind for');
         $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f">Name</label><a data-t href="/" :id="f"></a></div>'), 'a link is not labelable');
+    }
+
+    public function test_a_label_that_binds_for_counts_only_when_it_could_name(): void
+    {
+        $this->assertTrue($this->dynamic('<div x-data="{}"><label :for="f" x-text="t"></label><input data-t :id="f"></div>'), 'bound content');
+        $this->assertTrue($this->dynamic('<div x-data="{}"><label :for="f"><img src="i.png" alt="Search"></label><input data-t :id="f"></div>'), 'an image alt');
+        $this->assertTrue($this->dynamic('<div x-data="{}"><label :for="f"></label><label :for="g">Name</label><input data-t :id="f"></div>'), 'another label in the scope names');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"></label><input data-t type="text" :id="f"></div>'), 'an empty label');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><svg aria-hidden="true"></svg></label><input data-t type="search" :id="f"></div>'), 'a hidden icon');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><span hidden>Name</span></label><input data-t :id="f"></div>'), 'unrendered text');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><select data-t :id="f"><option>A</option></select></label></div>'), 'only the control it wraps');
     }
 
     public function test_dynamic_when_a_label_or_a_labelledby_reference_has_bound_content(): void
