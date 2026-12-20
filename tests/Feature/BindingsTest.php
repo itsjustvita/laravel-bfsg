@@ -105,6 +105,8 @@ class BindingsTest extends TestCase
         $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"></label><input type="text" :id="i"></div>'), 'forms.control_missing_label', 'input');
         $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"><svg aria-hidden="true"></svg></label><input type="search" :id="i"></div>'), 'forms.control_missing_label', 'input');
         $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"><select :id="i"><option>A</option></select></label></div>'), 'forms.control_missing_label', 'select');
+        // Every wrapped control that binds id is skipped, not only the first (fix round 2, item 3).
+        $this->assertFinding($this->violations('<div x-data="{}"><label :for="i"><input type="text" :id="a"><select :id="b"><option>A</option></select></label></div>'), 'forms.control_missing_label', 'select');
     }
 
     public function test_a_button_input_without_a_value_does_not_name_its_link(): void
@@ -119,6 +121,11 @@ class BindingsTest extends TestCase
         $this->assertNoFinding($this->violations('<div><ul data-foo></ul></div>'), ['semantic.empty_list']);
         $this->assertFinding($this->violations('<div><ul x-data="{}"></ul></div>', ['rendered' => true]), 'semantic.empty_list', 'ul');
         $this->assertFinding($this->violations('<div><ul wire:poll><template x-for="i in items"><li x-text="i"></li></template></ul></div>', ['rendered' => true]), 'semantic.empty_list', 'ul');
+
+        // Only the exact prefixes x-, wire:, v- and : count (fix round 2, item 4).
+        foreach (['xylophone', 'wired', 'value="1"', 'x', 'v'] as $attribute) {
+            $this->assertFinding($this->violations('<div><ul '.$attribute.'></ul></div>'), 'semantic.empty_list', 'ul');
+        }
     }
 
     public function test_a_binding_on_another_element_does_not_exempt(): void

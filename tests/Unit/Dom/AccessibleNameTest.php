@@ -253,6 +253,9 @@ class AccessibleNameTest extends TestCase
         $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><svg aria-hidden="true"></svg></label><input data-t type="search" :id="f"></div>'), 'a hidden icon');
         $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><span hidden>Name</span></label><input data-t :id="f"></div>'), 'unrendered text');
         $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><select data-t :id="f"><option>A</option></select></label></div>'), 'only the control it wraps');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><input type="text" :id="a"><select data-t :id="b"><option>A</option></select></label></div>'), 'only controls it wraps that bind id');
+        $this->assertFalse($this->dynamic('<div x-data="{}"><label :for="f"><span></span><label>Inner</label></label><input data-t :id="f"></div>'), 'a nested label reads its own content');
+        $this->assertTrue($this->dynamic('<div x-data="{}"><label :for="f"><label>Inner</label>Outer</label><input data-t :id="f"></div>'), 'the label\'s own text beside a nested label');
     }
 
     public function test_dynamic_when_a_label_or_a_labelledby_reference_has_bound_content(): void

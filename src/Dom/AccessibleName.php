@@ -257,24 +257,31 @@ final class AccessibleName
     }
 
     /**
-     * Whether a label that binds `for` could name the control it points at: its content as content() reads it, without
-     * the control it wraps when that control binds id (the likely target), is non-empty or bound. An empty label, or one
-     * that holds only an aria-hidden icon, names nothing.
+     * Whether a label that binds `for` could name the control it points at: its content as content() reads it is
+     * non-empty or bound, without the controls it wraps that bind id (the likely targets) and without nested labels
+     * (they name their own controls; stopping there also reads each element in at most one label walk). An empty label,
+     * or one that holds only an aria-hidden icon, names nothing.
      */
     private static function labelCanName(DOMElement $label): bool
     {
-        $wrapped = self::firstLabelable($label);
-        $skip = $wrapped !== null && Element::binds($wrapped, 'id') ? $wrapped : null;
-
-        return self::content($label, false, $skip) !== '' || self::contentIsDynamic($label, false, $skip);
+        return self::content($label, false, null, true) !== '' || self::contentIsDynamic($label, false, null, true);
     }
 
-    /** childText() with bindings: the first $tag child has bound content. */
-    private static function childIsDynamic(DOMElement $element, string $tag): bool
+    /** In a label walk (labelCanName()): a nested label, or a wrapped control that binds id, is not read. */
+    private static function endsLabelWalk(DOMElement $element): bool
+    {
+        return Element::tag($element) === 'label' || (self::isLabelable($element) && Element::binds($element, 'id'));
+    }
+
+    /**
+     * childText() with bindings: the first $tag child has bound content. $elementHidden is Element::isNotRendered() of
+     * $element when the caller's walk already knows it (null: looked up through the ancestors once).
+     */
+    private static function childIsDynamic(DOMElement $element, string $tag, ?bool $elementHidden = null): bool
     {
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement && Element::tag($child) === $tag) {
-                return self::contentIsDynamic($child, false);
+                return self::contentIsDynamic($child, false, null, false, $elementHidden === null ? null : $elementHidden || Element::hidesItself($child));
             }
         }
 
@@ -287,15 +294,16 @@ final class AccessibleName
      * its content into its parent (Element::hasBoundContent()), so the walk reads that content as rendered: there
      * anything that names the element once rendered counts (text, an alt, an aria-label, an svg title, a button value),
      * and content that names nothing, such as an aria-hidden icon, does not. Otherwise the walk skips what content()
-     * skips; it is iterative.
+     * skips, in a label walk also what endsLabelWalk() names; it is iterative and, like content(), linear in the
+     * subtree: the rendered state of each element follows from its parent's ($hidden: of $root, null to look it up).
      */
-    private static function contentIsDynamic(DOMElement $root, bool $includeHidden, ?DOMElement $skip = null): bool
+    private static function contentIsDynamic(DOMElement $root, bool $includeHidden, ?DOMElement $skip = null, bool $labelWalk = false, ?bool $hidden = null): bool
     {
-        /** @var list<array{0: DOMElement, 1: bool}> $stack elements whose children the walk reads, and whether a template renders them */
-        $stack = [[$root, false]];
+        /** @var list<array{0: DOMElement, 1: bool, 2: bool}> $stack elements whose children the walk reads, whether a template renders them, and whether they are not rendered */
+        $stack = [[$root, false, $hidden ?? Element::isNotRendered($root)]];
 
         while ($stack !== []) {
-            [$node, $templated] = array_pop($stack);
+            [$node, $templated, $nodeHidden] = array_pop($stack);
 
             if (Element::bindsContent($node)) {
                 return true;
@@ -310,19 +318,22 @@ final class AccessibleName
                     continue;
                 }
 
-                if (! $child instanceof DOMElement || $child === $skip) {
+                if (! $child instanceof DOMElement || $child === $skip || ($labelWalk && self::endsLabelWalk($child))) {
                     continue;
                 }
 
                 if (Element::isRenderingTemplate($child)) {
-                    $stack[] = [$child, true];
+                    $stack[] = [$child, true, true];
 
                     continue;
                 }
 
-                // Inside a template isNotRendered() holds for every element; once rendered, only the element's own state counts.
+                // Element::isNotRendered($child), one step from its parent's state.
+                $childHidden = $nodeHidden || Element::hidesItself($child);
+
+                // Inside a template every element is not rendered; once rendered, only the element's own state counts.
                 if (! $includeHidden && (Element::enumAttr($child, 'aria-hidden') === 'true'
-                    || ($templated ? Element::hidesItself($child) : Element::isNotRendered($child)))) {
+                    || ($templated ? Element::hidesItself($child) : $childHidden))) {
                     continue;
                 }
 
@@ -330,7 +341,7 @@ final class AccessibleName
                     return true;
                 }
 
-                if (Text::normalize($child->getAttribute('aria-label')) !== '') {
+                if ($child->hasAttribute('aria-label') && Text::normalize($child->getAttribute('aria-label')) !== '') {
                     if ($templated) {
                         return true;
                     }
@@ -338,12 +349,12 @@ final class AccessibleName
                     continue;
                 }
 
-                if (self::childIsNamed($child, $templated)) {
+                if (self::childIsNamed($child, $templated, $childHidden)) {
                     return true;
                 }
 
                 if (! in_array(Element::tag($child), ['img', 'area', 'svg', 'input', 'script', 'style', 'template', 'noscript'], true)) {
-                    $stack[] = [$child, $templated];
+                    $stack[] = [$child, $templated, $childHidden];
                 }
             }
         }
@@ -353,13 +364,14 @@ final class AccessibleName
 
     /**
      * The leaves of content(): an image that binds alt, an svg whose title is bound, a submit, reset or button input that
-     * binds value; inside a template also the static alt, svg title or button value it renders.
+     * binds value; inside a template also the static alt, svg title or button value it renders. $hidden is
+     * Element::isNotRendered($child).
      */
-    private static function childIsNamed(DOMElement $child, bool $templated): bool
+    private static function childIsNamed(DOMElement $child, bool $templated, bool $hidden): bool
     {
         return match (Element::tag($child)) {
             'img', 'area' => Element::binds($child, 'alt') || ($templated && Text::normalize($child->getAttribute('alt')) !== ''),
-            'svg' => self::childIsDynamic($child, 'title') || ($templated && self::childText($child, 'title') !== ''),
+            'svg' => self::childIsDynamic($child, 'title', $hidden) || ($templated && self::childText($child, 'title', $hidden) !== ''),
             'input' => in_array(Element::enumAttr($child, 'type'), ['submit', 'reset', 'button'], true)
                 && (Element::binds($child, 'value') || ($templated && Text::normalize($child->getAttribute('value')) !== '')),
             default => false,
@@ -405,10 +417,7 @@ final class AccessibleName
                 continue;
             }
 
-            $tag = Element::tag($node);
-
-            if (in_array($tag, ['button', 'meter', 'output', 'progress', 'select', 'textarea'], true)
-                || ($tag === 'input' && Element::enumAttr($node, 'type') !== 'hidden')) {
+            if (self::isLabelable($node)) {
                 return $node;
             }
 
@@ -420,11 +429,26 @@ final class AccessibleName
         return null;
     }
 
-    private static function childText(DOMElement $element, string $tag): string
+    /** Labelable in the sense of fromLabel(): button, meter, output, progress, select, textarea, a non-hidden input. */
+    private static function isLabelable(DOMElement $element): bool
+    {
+        $tag = Element::tag($element);
+
+        return in_array($tag, ['button', 'meter', 'output', 'progress', 'select', 'textarea'], true)
+            || ($tag === 'input' && Element::enumAttr($element, 'type') !== 'hidden');
+    }
+
+    /**
+     * content() of the first $tag child, hidden content skipped. $elementHidden is Element::isNotRendered() of $element
+     * when the caller's walk already knows it (null: looked up through the ancestors once).
+     */
+    private static function childText(DOMElement $element, string $tag, ?bool $elementHidden = null): string
     {
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement && Element::tag($child) === $tag) {
-                return self::content($child, false);
+                $hidden = $elementHidden === null ? Element::isNotRendered($child) : $elementHidden || Element::hidesItself($child);
+
+                return self::read($child, false, null, $hidden, false);
             }
         }
 
@@ -435,8 +459,18 @@ final class AccessibleName
      * Text of a subtree as assistive technology would read it: text nodes, alt of images,
      * svg titles, aria-label of descendants; aria-hidden and unrendered subtrees (hidden attribute,
      * inline display:none / visibility:hidden) are skipped unless the subtree was reached through aria-labelledby.
+     * In a label walk (labelCanName()) nested labels and wrapped controls that bind id are not read either.
      */
-    private static function content(DOMNode $node, bool $includeHidden, ?DOMElement $skip = null): string
+    private static function content(DOMNode $node, bool $includeHidden, ?DOMElement $skip = null, bool $labelWalk = false): string
+    {
+        return self::read($node, $includeHidden, $skip, $node instanceof DOMElement && Element::isNotRendered($node), $labelWalk);
+    }
+
+    /**
+     * content() below $node, whose rendered state the caller knows ($hidden = Element::isNotRendered($node)): an element
+     * is not rendered when its parent is not or it hides itself, so one walk costs O(subtree), not O(subtree × depth).
+     */
+    private static function read(DOMNode $node, bool $includeHidden, ?DOMElement $skip, bool $hidden, bool $labelWalk): string
     {
         $text = '';
 
@@ -447,15 +481,18 @@ final class AccessibleName
                 continue;
             }
 
-            if (! $child instanceof DOMElement || $child === $skip) {
+            if (! $child instanceof DOMElement || $child === $skip || ($labelWalk && self::endsLabelWalk($child))) {
                 continue;
             }
 
-            if (! $includeHidden && (Element::enumAttr($child, 'aria-hidden') === 'true' || Element::isNotRendered($child))) {
+            // Element::isNotRendered($child), one step from its parent's state.
+            $childHidden = $hidden || Element::hidesItself($child);
+
+            if (! $includeHidden && (Element::enumAttr($child, 'aria-hidden') === 'true' || $childHidden)) {
                 continue;
             }
 
-            $label = Text::normalize($child->getAttribute('aria-label'));
+            $label = $child->hasAttribute('aria-label') ? Text::normalize($child->getAttribute('aria-label')) : '';
 
             if ($label !== '') {
                 $text .= $label.' ';
@@ -465,10 +502,10 @@ final class AccessibleName
 
             $text .= match (Element::tag($child)) {
                 'img', 'area' => Text::normalize($child->getAttribute('alt')),
-                'svg' => self::childText($child, 'title'),
+                'svg' => self::childText($child, 'title', $childHidden),
                 'input' => in_array(Element::enumAttr($child, 'type'), ['submit', 'reset', 'button'], true) ? Text::normalize($child->getAttribute('value')) : '',
                 'script', 'style', 'template', 'noscript' => '',
-                default => self::content($child, $includeHidden, $skip),
+                default => self::read($child, $includeHidden, $skip, $childHidden, $labelWalk),
             };
 
             $text .= ' ';

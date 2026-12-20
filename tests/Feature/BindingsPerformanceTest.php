@@ -60,4 +60,43 @@ class BindingsPerformanceTest extends TestCase
         $this->assertSame([], self::keys($violations));
         $this->assertLessThan(PerformanceBudget::seconds(2.0), $elapsed, sprintf('forms took %.2f s for %d bound label pairs', $elapsed, self::PAIRS));
     }
+
+    /** 120 levels of $open, each holding 40 empty spans: nested elements whose name walks used to cost O(subtree × depth). */
+    private static function nested(string $open, string $close, string $after = ''): HtmlDocument
+    {
+        $page = self::page(str_repeat($open.str_repeat('<span></span>', 40), 120).str_repeat($close, 120).$after);
+        self::assertLessThan(300 * 1024, strlen($page->dom()->saveHTML() ?: ''));
+
+        return $page;
+    }
+
+    // Each label that binds `for` is judged once while the scope lookup is built; its walks stop at a nested label.
+    #[Group('performance')]
+    public function test_nested_labels_that_bind_for_stay_in_budget(): void
+    {
+        $document = self::nested('<label :for="a">', '</label>', '<input type="text" :id="a">');
+
+        $start = microtime(true);
+        $violations = (new FormAnalyzer)->analyze($document);
+        $elapsed = microtime(true) - $start;
+
+        $this->assertSame(['forms.control_missing_label'], self::keys($violations), 'no label names anything');
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('forms took %.2f s for 120 nested labels', $elapsed));
+    }
+
+    // One content walk costs O(subtree): only the walk root's rendered state is looked up through its ancestors.
+    #[Group('performance')]
+    public function test_nested_nameless_buttons_stay_in_budget(): void
+    {
+        $document = self::nested('<div role="button" tabindex="0">', '</div>');
+
+        $start = microtime(true);
+        $violations = (new FormAnalyzer)->analyze($document);
+        $elapsed = microtime(true) - $start;
+
+        $this->assertCount(120, $violations);
+        $this->assertSame(['forms.button_missing_name'], self::keys($violations));
+        // Each of the 120 nameless buttons still reads its whole subtree (twice: the name and isDynamic()), about 0.5 s here.
+        $this->assertLessThan(PerformanceBudget::seconds(2.0), $elapsed, sprintf('forms took %.2f s for 120 nested nameless buttons', $elapsed));
+    }
 }

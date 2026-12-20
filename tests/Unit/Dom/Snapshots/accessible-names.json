@@ -1,0 +1,1758 @@
+{
+    "corpus:0 /html[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 0",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]/button[1]": {
+        "of": "Save",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]/button[1]/span[1]": {
+        "of": "draft",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]/button[1]/img[1]": {
+        "of": "icon",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]/button[1]/svg[1]": {
+        "of": "Ti",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]/button[1]/svg[1]/title[1]": {
+        "of": "Ti",
+        "authored": ""
+    },
+    "corpus:0 /html[1]/body[1]/div[1]/button[1]/svg[1]/title[1]/b[1]": {
+        "of": "tle",
+        "authored": ""
+    },
+    "corpus:1 /html[1]": {
+        "of": "Shown",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 1",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]": {
+        "of": "Shown",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]/div[1]/a[1]": {
+        "of": "Go",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]/div[1]/a[1]/b[1]": {
+        "of": "now",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]/div[1]/a[1]/svg[1]": {
+        "of": "T",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]/div[1]/a[1]/svg[1]/title[1]": {
+        "of": "T",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/section[1]/div[1]/a[1]/svg[1]/title[1]/b[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/p[1]": {
+        "of": "Shown",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/p[1]/a[1]": {
+        "of": "Shown",
+        "authored": ""
+    },
+    "corpus:1 /html[1]/body[1]/p[1]/a[1]/b[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:2 /html[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 2",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]/div[1]/h2[1]": {
+        "of": "Head",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]/div[1]/h2[1]/em[1]": {
+        "of": "line",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]/div[1]/h2[1]/span[1]": {
+        "of": "Label",
+        "authored": "Label"
+    },
+    "corpus:2 /html[1]/body[1]/div[2]": {
+        "of": "Aria hidden heading",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]/div[2]/h3[1]": {
+        "of": "Aria hidden heading",
+        "authored": ""
+    },
+    "corpus:2 /html[1]/body[1]/div[2]/h3[1]/i[1]": {
+        "of": "hidden",
+        "authored": ""
+    },
+    "corpus:3 /html[1]": {
+        "of": "A G I",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 3",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]": {
+        "of": "A G I",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]": {
+        "of": "A G I",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[1]": {
+        "of": "B",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[2]": {
+        "of": "C",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[3]": {
+        "of": "D",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[4]": {
+        "of": "E",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[5]": {
+        "of": "F",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[6]": {
+        "of": "G I",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[6]/i[1]": {
+        "of": "H",
+        "authored": ""
+    },
+    "corpus:3 /html[1]/body[1]/button[1]/span[6]/i[2]": {
+        "of": "I",
+        "authored": ""
+    },
+    "corpus:4 /html[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 4",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]": {
+        "of": "Hid",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]/b[1]": {
+        "of": "den",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]/span[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]/svg[1]": {
+        "of": "T1",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]/svg[1]/title[1]": {
+        "of": "T1",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]/svg[1]/title[1]/b[1]": {
+        "of": "t",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/span[1]/img[1]": {
+        "of": "Alt",
+        "authored": ""
+    },
+    "corpus:4 /html[1]/body[1]/main[1]/input[1]": {
+        "of": "Hid den x T1 Alt",
+        "authored": "Hid den x T1 Alt"
+    },
+    "corpus:5 /html[1]": {
+        "of": "Body",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 5",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]": {
+        "of": "Body",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/div[1]/span[1]": {
+        "of": "Two",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/div[1]/span[1]/i[1]": {
+        "of": "i",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/div[1]/span[1]/svg[1]": {
+        "of": "S2",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/div[1]/span[1]/svg[1]/title[1]": {
+        "of": "S2",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/div[1]/span[1]/svg[1]/title[1]/em[1]": {
+        "of": "e",
+        "authored": ""
+    },
+    "corpus:5 /html[1]/body[1]/button[1]": {
+        "of": "Two i S2",
+        "authored": "Two i S2"
+    },
+    "corpus:5 /html[1]/body[1]/div[2]": {
+        "of": "Two i S2",
+        "authored": "Two i S2"
+    },
+    "corpus:5 /html[1]/body[1]/div[2]/p[1]": {
+        "of": "Body",
+        "authored": ""
+    },
+    "corpus:6 /html[1]": {
+        "of": "Name A tail Pre Btn text",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 6",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]": {
+        "of": "Name A tail Pre Btn text",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[1]": {
+        "of": "Name A tail",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[1]/input[1]": {
+        "of": "Name A tail",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[1]/select[1]": {
+        "of": "Name tail",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[1]/select[1]/option[1]": {
+        "of": "A",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[2]": {
+        "of": "Pre Btn text",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[2]/span[1]": {
+        "of": "Pre",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[2]/button[1]": {
+        "of": "Pre",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[2]/button[1]/b[1]": {
+        "of": "text",
+        "authored": ""
+    },
+    "corpus:6 /html[1]/body[1]/label[2]/input[1]": {
+        "of": "Pre Btn text",
+        "authored": ""
+    },
+    "corpus:7 /html[1]": {
+        "of": "City Go",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 7",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]": {
+        "of": "City Go",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[1]": {
+        "of": "City Go",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[1]/b[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[1]/input[1]": {
+        "of": "Go",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/input[1]": {
+        "of": "City Go",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[2]": {
+        "of": "Hidden",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[2]/i[1]": {
+        "of": "label",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/input[2]": {
+        "of": "Hidden",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[3]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/label[3]/span[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:7 /html[1]/body[1]/textarea[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:8 /html[1]": {
+        "of": "X",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 8",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]": {
+        "of": "X",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[1]": {
+        "of": "X",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[1]/template[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[1]/template[1]/b[1]": {
+        "of": "T",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[1]/noscript[1]": {
+        "of": "N",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[1]/script[1]": {
+        "of": "s",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[1]/style[1]": {
+        "of": ".a{}",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[2]": {
+        "of": "Y z",
+        "authored": ""
+    },
+    "corpus:8 /html[1]/body[1]/a[2]/b[1]": {
+        "of": "z",
+        "authored": ""
+    },
+    "corpus:9 /html[1]": {
+        "of": "Leg end",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 9",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]": {
+        "of": "Leg end",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]": {
+        "of": "Cap",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/figcaption[1]": {
+        "of": "Cap",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/figcaption[1]/b[1]": {
+        "of": "tion",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/table[1]": {
+        "of": "Tab",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/table[1]/caption[1]": {
+        "of": "Tab",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/table[1]/caption[1]/i[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/table[1]/caption[1]/i[2]": {
+        "of": "le",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/table[1]/tr[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/figure[1]/table[1]/tr[1]/th[1]": {
+        "of": "H",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/fieldset[1]": {
+        "of": "Leg end",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/fieldset[1]/legend[1]": {
+        "of": "Leg end",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/fieldset[1]/legend[1]/span[1]": {
+        "of": "*",
+        "authored": ""
+    },
+    "corpus:9 /html[1]/body[1]/fieldset[1]/input[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:10 /html[1]": {
+        "of": "Close Img label Svg label",
+        "authored": ""
+    },
+    "corpus:10 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:10 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 10",
+        "authored": ""
+    },
+    "corpus:10 /html[1]/body[1]": {
+        "of": "Close Img label Svg label",
+        "authored": ""
+    },
+    "corpus:10 /html[1]/body[1]/button[1]": {
+        "of": "Close Img label Svg label",
+        "authored": ""
+    },
+    "corpus:10 /html[1]/body[1]/button[1]/span[1]": {
+        "of": "Close",
+        "authored": "Close"
+    },
+    "corpus:10 /html[1]/body[1]/button[1]/img[1]": {
+        "of": "Img label",
+        "authored": "Img label"
+    },
+    "corpus:10 /html[1]/body[1]/button[1]/svg[1]": {
+        "of": "Svg label",
+        "authored": "Svg label"
+    },
+    "corpus:10 /html[1]/body[1]/button[1]/svg[1]/title[1]": {
+        "of": "no",
+        "authored": ""
+    },
+    "corpus:10 /html[1]/body[1]/div[1]": {
+        "of": "Ti",
+        "authored": "Ti"
+    },
+    "corpus:11 /html[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 11",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/template[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/template[1]/button[1]": {
+        "of": "Inside",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/template[1]/button[1]/b[1]": {
+        "of": "template",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/noscript[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/noscript[1]/a[1]": {
+        "of": "No script",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/div[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/div[1]/div[1]/div[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/div[1]/div[1]/div[1]/span[1]": {
+        "of": "Deep",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/div[1]/div[1]/div[1]/span[1]/b[1]": {
+        "of": "text",
+        "authored": ""
+    },
+    "corpus:11 /html[1]/body[1]/input[1]": {
+        "of": "Deep text",
+        "authored": "Deep text"
+    },
+    "corpus:12 /html[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/head[1]/title[1]": {
+        "of": "Corpus 12",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[1]/a[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[1]/a[1]/span[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[1]/a[1]/span[1]/span[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[1]/a[1]/span[1]/span[1]/span[1]": {
+        "of": "Deep link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[1]/a[1]/span[1]/span[1]/span[1]/i[1]": {
+        "of": "link",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[2]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[2]/a[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[2]/a[1]/span[1]": {
+        "of": "H",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/ul[1]/li[2]/a[1]/span[1]/span[1]": {
+        "of": "x",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/p[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/p[1]/span[1]": {
+        "of": "Vis",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/p[1]/span[1]/b[1]": {
+        "of": "hidden",
+        "authored": ""
+    },
+    "corpus:12 /html[1]/body[1]/a[1]": {
+        "of": "Vis hidden",
+        "authored": "Vis hidden"
+    },
+    "bootstrap-modal.html /html[1]": {
+        "of": "sha1:3be6802f03aeea18c9b6b18037d0cef847bb41e1",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/head[1]/meta[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/head[1]/title[1]": {
+        "of": "Newsletter settings | Acme Shop",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/head[1]/style[1]": {
+        "of": "sha1:f307f519d107ed2ee4c4ddbda37552b24882f5f2",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]": {
+        "of": "sha1:3be6802f03aeea18c9b6b18037d0cef847bb41e1",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/a[1]": {
+        "of": "Skip to main content",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]": {
+        "of": "Main",
+        "authored": "Main"
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]": {
+        "of": "Acme Shop Toggle navigation Settings Orders",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/a[1]": {
+        "of": "Acme Shop",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/button[1]": {
+        "of": "Toggle navigation",
+        "authored": "Toggle navigation"
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/button[1]/span[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/div[1]": {
+        "of": "Settings Orders",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/div[1]/ul[1]": {
+        "of": "Settings Orders",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/div[1]/ul[1]/li[1]": {
+        "of": "Settings",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/div[1]/ul[1]/li[1]/a[1]": {
+        "of": "Settings",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/div[1]/ul[1]/li[2]": {
+        "of": "Orders",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/nav[1]/div[1]/div[1]/ul[1]/li[2]/a[1]": {
+        "of": "Orders",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]": {
+        "of": "Newsletter settings Your e-mail address is not confirmed yet. Choose which newsletters you want to receive. Subscribe Your changes have been saved. OK Settings saved.",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/h1[1]": {
+        "of": "Newsletter settings",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[1]": {
+        "of": "Your e-mail address is not confirmed yet.",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/p[1]": {
+        "of": "Choose which newsletters you want to receive.",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/button[1]": {
+        "of": "Subscribe",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]": {
+        "of": "Subscribe to the newsletter",
+        "authored": "Subscribe to the newsletter"
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]": {
+        "of": "Subscribe to the newsletter Close E-mail address Close Save changes",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]": {
+        "of": "Subscribe to the newsletter Close E-mail address Close Save changes",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[1]": {
+        "of": "Subscribe to the newsletter Close",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[1]/h2[1]": {
+        "of": "Subscribe to the newsletter",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[1]/button[1]": {
+        "of": "Close",
+        "authored": "Close"
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[2]": {
+        "of": "E-mail address",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[2]/form[1]": {
+        "of": "E-mail address",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[2]/form[1]/label[1]": {
+        "of": "E-mail address",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[2]/form[1]/input[1]": {
+        "of": "E-mail address",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[3]": {
+        "of": "Close Save changes",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[3]/button[1]": {
+        "of": "Close",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[3]/button[2]": {
+        "of": "Save changes",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[3]": {
+        "of": "Your changes have been saved. OK",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[3]/p[1]": {
+        "of": "Your changes have been saved.",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[3]/button[1]": {
+        "of": "OK",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[4]": {
+        "of": "Settings saved.",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/main[1]/div[4]/div[1]": {
+        "of": "Settings saved.",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/footer[1]": {
+        "of": "© 2026 Acme Shop",
+        "authored": ""
+    },
+    "bootstrap-modal.html /html[1]/body[1]/footer[1]/p[1]": {
+        "of": "© 2026 Acme Shop",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]": {
+        "of": "sha1:fea892c7b4e626c54b250a080fa7e66805d286fc",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/head[1]/title[1]": {
+        "of": "Produkte | Beispiel-Shop",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]": {
+        "of": "sha1:fea892c7b4e626c54b250a080fa7e66805d286fc",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]": {
+        "of": "sha1:fea892c7b4e626c54b250a080fa7e66805d286fc",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/h1[1]": {
+        "of": "Unsere Produkte",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]": {
+        "of": "Regenschirm „Sturmfest“ Hält Windstärke 9 stand und passt in jede Tasche. Mehr Thermobecher 0,5 l Hält Getränke sechs Stunden warm. Mehr Rucksack „Alpin“ Wasserdicht und leicht.",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]": {
+        "of": "Regenschirm „Sturmfest“ Hält Windstärke 9 stand und passt in jede Tasche. Mehr",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]/a[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]/a[1]/img[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]/h2[1]": {
+        "of": "Regenschirm „Sturmfest“",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]/h2[1]/a[1]": {
+        "of": "Regenschirm „Sturmfest“",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]/p[1]": {
+        "of": "Hält Windstärke 9 stand und passt in jede Tasche.",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[1]/a[2]": {
+        "of": "Mehr",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]": {
+        "of": "Thermobecher 0,5 l Hält Getränke sechs Stunden warm. Mehr",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]/a[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]/a[1]/img[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]/h2[1]": {
+        "of": "Thermobecher 0,5 l",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]/h2[1]/a[1]": {
+        "of": "Thermobecher 0,5 l",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]/p[1]": {
+        "of": "Hält Getränke sechs Stunden warm.",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[2]/a[2]": {
+        "of": "Mehr",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[3]": {
+        "of": "Rucksack „Alpin“ Wasserdicht und leicht.",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[3]/h2[1]": {
+        "of": "Rucksack „Alpin“",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[3]/p[1]": {
+        "of": "Wasserdicht und leicht.",
+        "authored": ""
+    },
+    "card-pattern.html /html[1]/body[1]/main[1]/ul[1]/li[3]/a[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]": {
+        "of": "Invoices Invoice actions Invoices Payments Status filter Open Paid Views Table view Amount filter",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/head[1]/title[1]": {
+        "of": "Invoices | Billing dashboard",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]": {
+        "of": "Invoices Invoice actions Invoices Payments Status filter Open Paid Views Table view Amount filter",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]": {
+        "of": "Invoices Invoice actions Invoices Payments Status filter Open Paid Views Table view Amount filter",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/h1[1]": {
+        "of": "Invoices",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[1]": {
+        "of": "Invoice actions",
+        "authored": "Invoice actions"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[1]/button[1]": {
+        "of": "Export",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[1]/button[2]": {
+        "of": "Print",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[1]/button[3]": {
+        "of": "Show paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]": {
+        "of": "Invoices",
+        "authored": "Invoices"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[1]": {
+        "of": "Number Customer Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]": {
+        "of": "Number Customer Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[1]": {
+        "of": "Number",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[2]": {
+        "of": "Customer",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[1]/div[1]/div[3]": {
+        "of": "Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]": {
+        "of": "INV-001 Acme Ltd. Paid INV-002 Globex Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[1]": {
+        "of": "INV-001 Acme Ltd. Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[1]/div[1]": {
+        "of": "INV-001",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[1]/div[2]": {
+        "of": "Acme Ltd.",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[1]/div[3]": {
+        "of": "Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[1]/div[3]/span[1]": {
+        "of": "Paid",
+        "authored": "Paid"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[2]": {
+        "of": "INV-002 Globex Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[2]/div[1]": {
+        "of": "INV-002",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[2]/div[2]": {
+        "of": "Globex",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[2]/div[3]": {
+        "of": "Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[2]/div[2]/div[2]/div[3]/span[1]": {
+        "of": "Paid",
+        "authored": "Paid"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]": {
+        "of": "Payments",
+        "authored": "Payments"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]/tr[1]": {
+        "of": "Date Amount",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]/tr[1]/th[1]": {
+        "of": "Date",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]/tr[1]/th[2]": {
+        "of": "Amount",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]/tr[2]": {
+        "of": "2026-09-01 120.00",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]/tr[2]/td[1]": {
+        "of": "2026-09-01",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/table[1]/tr[2]/td[2]": {
+        "of": "120.00",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/label[1]": {
+        "of": "Status filter",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[3]": {
+        "of": "Status filter",
+        "authored": "Status filter"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[3]/div[1]": {
+        "of": "Open",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[3]/div[2]": {
+        "of": "Paid",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[4]": {
+        "of": "Views",
+        "authored": "Views"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[4]/button[1]": {
+        "of": "Table",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[4]/button[2]": {
+        "of": "Chart",
+        "authored": ""
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[5]": {
+        "of": "Table",
+        "authored": "Table"
+    },
+    "data-grid-aria.html /html[1]/body[1]/main[1]/div[6]": {
+        "of": "Amount filter",
+        "authored": "Amount filter"
+    },
+    "laravel-form-get.html /html[1]": {
+        "of": "Konto Registrieren Name E-Mail Passwort Passwort bestätigen Angemeldet bleiben Bereits registriert? Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/head[1]/meta[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/head[1]/meta[2]": {
+        "of": "",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/head[1]/title[1]": {
+        "of": "Registrieren - Laravel",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]": {
+        "of": "Konto Registrieren Name E-Mail Passwort Passwort bestätigen Angemeldet bleiben Bereits registriert? Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]": {
+        "of": "Konto Registrieren Name E-Mail Passwort Passwort bestätigen Angemeldet bleiben Bereits registriert? Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/nav[1]": {
+        "of": "Konto",
+        "authored": "Konto"
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/nav[1]/a[1]": {
+        "of": "Startseite",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/nav[1]/a[2]": {
+        "of": "Anmelden",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]": {
+        "of": "Registrieren Name E-Mail Passwort Passwort bestätigen Angemeldet bleiben Bereits registriert? Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/h1[1]": {
+        "of": "Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]": {
+        "of": "Name E-Mail Passwort Passwort bestätigen Angemeldet bleiben Bereits registriert? Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/input[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[1]": {
+        "of": "Name",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[1]/label[1]": {
+        "of": "Name",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[1]/input[1]": {
+        "of": "Name",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[2]": {
+        "of": "E-Mail",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[2]/label[1]": {
+        "of": "E-Mail",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[2]/input[1]": {
+        "of": "E-Mail",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[3]": {
+        "of": "Passwort",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[3]/label[1]": {
+        "of": "Passwort",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[3]/input[1]": {
+        "of": "Passwort",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[4]": {
+        "of": "Passwort bestätigen",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[4]/label[1]": {
+        "of": "Passwort bestätigen",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[4]/input[1]": {
+        "of": "Passwort bestätigen",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[5]": {
+        "of": "Angemeldet bleiben",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[5]/label[1]": {
+        "of": "Angemeldet bleiben",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[5]/label[1]/input[1]": {
+        "of": "Angemeldet bleiben",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[5]/label[1]/span[1]": {
+        "of": "Angemeldet bleiben",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[6]": {
+        "of": "Bereits registriert? Registrieren",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[6]/a[1]": {
+        "of": "Bereits registriert?",
+        "authored": ""
+    },
+    "laravel-form-get.html /html[1]/body[1]/div[1]/main[1]/form[1]/div[6]/button[1]": {
+        "of": "Registrieren",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]": {
+        "of": "Global Launch faster with Rocketship No credit card required. Cancel anytime. Get started Legal Updates Testimonials © 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/head[1]/meta[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/head[1]/meta[2]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/head[1]/title[1]": {
+        "of": "Dashboard | Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/head[1]/style[1]": {
+        "of": "sha1:c21bc4d3872dbec5ab4434e96cb0d71c47cd2cc4",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]": {
+        "of": "Global Launch faster with Rocketship No credit card required. Cancel anytime. Get started Legal Updates Testimonials © 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]": {
+        "of": "Global",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]": {
+        "of": "Global",
+        "authored": "Global"
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/a[1]": {
+        "of": "Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/a[1]/img[1]": {
+        "of": "Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/a[2]": {
+        "of": "Features",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/a[3]": {
+        "of": "Pricing",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[1]": {
+        "of": "Open main menu",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[1]/span[1]": {
+        "of": "Open main menu",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[1]/svg[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[1]/svg[1]/path[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[2]": {
+        "of": "View notifications",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[2]/span[1]": {
+        "of": "View notifications",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[2]/svg[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/header[1]/nav[1]/button[2]/svg[1]/path[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]": {
+        "of": "Launch faster with Rocketship No credit card required. Cancel anytime. Get started Legal Updates Testimonials",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[1]": {
+        "of": "Launch faster with Rocketship",
+        "authored": "Launch faster with Rocketship"
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[1]/h1[1]": {
+        "of": "Launch faster with Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[1]/p[1]": {
+        "of": "No credit card required. Cancel anytime.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[1]/a[1]": {
+        "of": "Get started",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[2]": {
+        "of": "Legal",
+        "authored": "Legal"
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[2]/p[1]": {
+        "of": "Prices exclude VAT.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[3]": {
+        "of": "Updates",
+        "authored": "Updates"
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[3]/p[1]": {
+        "of": "New: a dashboard for every team.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[3]/span[1]": {
+        "of": "Beta",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[3]/a[1]": {
+        "of": "Changelog for version 2",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[4]": {
+        "of": "Testimonials",
+        "authored": "Testimonials"
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[4]/figure[1]": {
+        "of": "Jane Doe, CTO",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[4]/figure[1]/blockquote[1]": {
+        "of": "Rocketship cut our release time in half.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[4]/figure[1]/blockquote[1]/p[1]": {
+        "of": "Rocketship cut our release time in half.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/main[1]/section[4]/figure[1]/figcaption[1]": {
+        "of": "Jane Doe, CTO",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/footer[1]": {
+        "of": "© 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-app.html /html[1]/body[1]/footer[1]/p[1]": {
+        "of": "© 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]": {
+        "of": "Global Launch faster with Rocketship No credit card required. Cancel anytime. Get started Watch the demo Legal Updates Testimonials © 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/head[1]/meta[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/head[1]/meta[2]": {
+        "of": "",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/head[1]/title[1]": {
+        "of": "Launch faster with Rocketship | Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/head[1]/style[1]": {
+        "of": "sha1:f29a7babf18e2939b2d50e265798a611fb156bdf",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]": {
+        "of": "Global Launch faster with Rocketship No credit card required. Cancel anytime. Get started Watch the demo Legal Updates Testimonials © 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/header[1]": {
+        "of": "Global",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/header[1]/nav[1]": {
+        "of": "Global",
+        "authored": "Global"
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/header[1]/nav[1]/a[1]": {
+        "of": "Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/header[1]/nav[1]/a[1]/img[1]": {
+        "of": "Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/header[1]/nav[1]/a[2]": {
+        "of": "Features",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/header[1]/nav[1]/a[3]": {
+        "of": "Pricing",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]": {
+        "of": "Launch faster with Rocketship No credit card required. Cancel anytime. Get started Watch the demo Legal Updates Testimonials",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[1]": {
+        "of": "Launch faster with Rocketship",
+        "authored": "Launch faster with Rocketship"
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[1]/h1[1]": {
+        "of": "Launch faster with Rocketship",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[1]/p[1]": {
+        "of": "No credit card required. Cancel anytime.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[1]/a[1]": {
+        "of": "Get started",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[1]/button[1]": {
+        "of": "Watch the demo",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[2]": {
+        "of": "Legal",
+        "authored": "Legal"
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[2]/p[1]": {
+        "of": "Prices exclude VAT.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[3]": {
+        "of": "Updates",
+        "authored": "Updates"
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[3]/p[1]": {
+        "of": "New: dark mode for every dashboard.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[3]/span[1]": {
+        "of": "Beta",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[3]/a[1]": {
+        "of": "Changelog for version 2",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[4]": {
+        "of": "Testimonials",
+        "authored": "Testimonials"
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[4]/figure[1]": {
+        "of": "Jane Doe, CTO",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[4]/figure[1]/blockquote[1]": {
+        "of": "Rocketship cut our release time in half.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[4]/figure[1]/blockquote[1]/p[1]": {
+        "of": "Rocketship cut our release time in half.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/main[1]/section[4]/figure[1]/figcaption[1]": {
+        "of": "Jane Doe, CTO",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/footer[1]": {
+        "of": "© 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "tailwind-v4-marketing.html /html[1]/body[1]/footer[1]/p[1]": {
+        "of": "© 2026 Rocketship, Inc.",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]": {
+        "of": "sha1:78e37adc5b11465997c78d288fab82fe2b185666",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/head[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/head[1]/title[1]": {
+        "of": "Kontakt | Firma",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/head[1]/meta[1]": {
+        "of": "",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]": {
+        "of": "sha1:78e37adc5b11465997c78d288fab82fe2b185666",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/a[1]": {
+        "of": "Zum Inhalt springen",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]": {
+        "of": "Firma Müller & Söhne GmbH Hauptnavigation",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/a[1]": {
+        "of": "Firma Müller & Söhne GmbH",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/a[1]/img[1]": {
+        "of": "Firma Müller & Söhne GmbH",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]": {
+        "of": "Hauptnavigation",
+        "authored": "Hauptnavigation"
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]": {
+        "of": "Leistungen Über uns Kontakt",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]/li[1]": {
+        "of": "Leistungen",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]/li[1]/a[1]": {
+        "of": "Leistungen",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]/li[2]": {
+        "of": "Über uns",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]/li[2]/a[1]": {
+        "of": "Über uns",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]/li[3]": {
+        "of": "Kontakt",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/header[1]/nav[1]/ul[1]/li[3]/a[1]": {
+        "of": "Kontakt",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]": {
+        "of": "sha1:639fa6d29e16a6d524b7f49011c7139fdd0f1895",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]/h1[1]": {
+        "of": "Kontakt",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]/p[1]": {
+        "of": "Sie erreichen unser Büro in Köln montags bis freitags von 8 bis 17 Uhr. Für Rückfragen stehen wir Ihnen gern zur Verfügung.",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]/blockquote[1]": {
+        "of": "We are proud of the work that our team has done for all of our customers this year.",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]/blockquote[1]/p[1]": {
+        "of": "We are proud of the work that our team has done for all of our customers this year.",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]/p[2]": {
+        "of": "Unsere aktuelle Preisliste finden Sie hier: Preisliste",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[1]/p[2]/a[1]": {
+        "of": "Preisliste",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[2]": {
+        "of": "Anfahrt Bild Parkplätze finden Sie direkt vor dem Gebäude. mehr",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[2]/h2[1]": {
+        "of": "Anfahrt",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[2]/div[1]": {
+        "of": "Bild",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[2]/div[1]/img[1]": {
+        "of": "Bild",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[2]/p[1]": {
+        "of": "Parkplätze finden Sie direkt vor dem Gebäude. mehr",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[2]/p[1]/a[1]": {
+        "of": "mehr",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]": {
+        "of": "Kontaktformular Name * E-Mail-Adresse * Nachricht Absenden",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/h2[1]": {
+        "of": "Kontaktformular",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]": {
+        "of": "Name * E-Mail-Adresse * Nachricht Absenden",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[1]": {
+        "of": "Name *",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[1]/label[1]": {
+        "of": "Name *",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[1]/label[1]/span[1]": {
+        "of": "*",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[1]/input[1]": {
+        "of": "Name *",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[2]": {
+        "of": "E-Mail-Adresse *",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[2]/label[1]": {
+        "of": "E-Mail-Adresse *",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[2]/label[1]/span[1]": {
+        "of": "*",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[2]/input[1]": {
+        "of": "E-Mail-Adresse *",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[3]": {
+        "of": "Nachricht",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[3]/label[1]": {
+        "of": "Nachricht",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/div[3]/textarea[1]": {
+        "of": "Nachricht",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/div[3]/form[1]/button[1]": {
+        "of": "Absenden",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/footer[1]": {
+        "of": "© 2026 Firma Müller & Söhne GmbH · Impressum · Datenschutz",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/footer[1]/p[1]": {
+        "of": "© 2026 Firma Müller & Söhne GmbH · Impressum · Datenschutz",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/footer[1]/p[1]/a[1]": {
+        "of": "Impressum",
+        "authored": ""
+    },
+    "typo3-german.html /html[1]/body[1]/footer[1]/p[1]/a[2]": {
+        "of": "Datenschutz",
+        "authored": ""
+    }
+}

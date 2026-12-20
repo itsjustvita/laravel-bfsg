@@ -96,7 +96,7 @@ final class Element
     public static function isNotRendered(DOMElement $element): bool
     {
         for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
-            if (in_array(self::tag($node), self::HIDDEN_CONTAINERS, true) || self::hidesItself($node)) {
+            if (self::hidesItself($node)) {
                 return true;
             }
         }
@@ -105,13 +105,17 @@ final class Element
     }
 
     /**
-     * The element itself carries the hidden attribute or an inline display:none / visibility:hidden declaration.
+     * Not rendered because of the element itself, whatever its ancestors: a template, noscript or head element, the
+     * hidden attribute, or an inline display:none / visibility:hidden declaration. isNotRendered() asks this of the
+     * element and each ancestor; a top-down walk asks it once per element.
      *
      * @internal shared with AccessibleName, not part of the public API
      */
     public static function hidesItself(DOMElement $element): bool
     {
-        return $element->hasAttribute('hidden') || preg_match(self::HIDDEN_STYLE, strtolower($element->getAttribute('style'))) === 1;
+        return in_array(self::tag($element), self::HIDDEN_CONTAINERS, true)
+            || $element->hasAttribute('hidden')
+            || ($element->hasAttribute('style') && preg_match(self::HIDDEN_STYLE, strtolower($element->getAttribute('style'))) === 1);
     }
 
     /** Not rendered, or removed from the accessibility tree by aria-hidden="true" on self or an ancestor. */

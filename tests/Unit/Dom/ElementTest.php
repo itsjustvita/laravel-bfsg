@@ -317,6 +317,8 @@ class ElementTest extends TestCase
         $this->assertTrue(Element::hidesItself($this->el('<p data-t style="display: none">x</p>')));
         $this->assertFalse(Element::hidesItself($this->el('<div hidden><p data-t>x</p></div>')));
         $this->assertFalse(Element::hidesItself($this->el('<template><p data-t>x</p></template>')));
+        $this->assertTrue(Element::hidesItself($this->el('<template data-t><p>x</p></template>')), 'a template is not rendered');
+        $this->assertTrue(Element::hidesItself($this->el('<noscript data-t><p>x</p></noscript>')));
     }
 
     public function test_declares_is_a_static_or_a_bound_attribute(): void
