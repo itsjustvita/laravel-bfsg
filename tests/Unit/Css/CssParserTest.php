@@ -76,6 +76,37 @@ class CssParserTest extends TestCase
         $this->assertSame(['.a\\,b', 'p'], $this->selectors('.a\\,b,p{color:#111}'));
     }
 
+    /** @return array<string, array{0: string, 1: string}> value with var() and what it comes to; the browser never makes one token of two */
+    public static function joinedTokens(): array
+    {
+        return [
+            'control: separated already' => ['rgb(var(--n),var(--n) 14/var(--n))', 'rgb(12,12 14/12)'],
+            'control: a function and a colour' => ['var(--f)0%', 'rgb(1 2 3)0%'],
+            'control: an empty fallback' => ['var(--none,)blue', 'blue'],
+            'a colour and its position' => ['var(--c)var(--p)', '#000 0%'],
+            'a colour and a literal position' => ['var(--c)0%', '#000 0%'],
+            'across an empty fallback' => ['var(--c)var(--none,)0%', '#000 0%'],
+            'three numbers' => ['rgb(var(--n)var(--n)14)', 'rgb(12 12 14)'],
+            'a number and a unit' => ['var(--n)px', '12 px'],
+            'a sign and a number' => ['-var(--n)', '- 12'],
+            'a name and a parenthesis' => ['var(--i)(255,0,0)', 'rgb (255,0,0)'],
+            'a fallback' => ['var(--c)var(--none,0%)', '#000 0%'],
+        ];
+    }
+
+    #[DataProvider('joinedTokens')]
+    public function test_the_edge_of_a_var_ends_a_token(string $value, string $expected): void
+    {
+        $css = '--c:#000;--p:0%;--n:12;--f:rgb(1 2 3);--i:rgb;';
+
+        foreach ([':root' => '//p', 'p' => '//p'] as $selector => $query) {
+            [$parser, $document] = $this->parsed($selector.'{'.$css.'}', '<p>x</p>');
+            $this->assertSame([$expected, false], $parser->substituteFor($document->query($query)[0], $value), $selector);
+        }
+
+        $this->assertSame($expected, $this->parsed(':root{'.$css.'}', '<p>x</p>')[0]->resolveVariables($value), 'the root map');
+    }
+
     public function test_unwraps_layer_supports_and_container_blocks(): void
     {
         $css = '@layer base, utilities; @layer base { a { color: red } } '
@@ -2400,7 +2431,7 @@ class CssParserTest extends TestCase
         [$parser, $document] = $this->parsed(':root{--x:a}', '<p id="t">x</p>');
         $paragraph = $this->target($document);
 
-        $this->assertSame([str_repeat('a', CssParser::MAX_VAR_REFERENCES), false], $parser->substituteFor($paragraph, str_repeat('var(--x)', CssParser::MAX_VAR_REFERENCES)));
+        $this->assertSame([rtrim(str_repeat('a ', CssParser::MAX_VAR_REFERENCES)), false], $parser->substituteFor($paragraph, str_repeat('var(--x)', CssParser::MAX_VAR_REFERENCES)));
         $this->assertSame([null, true], $parser->substituteFor($paragraph, str_repeat('var(--x)', CssParser::MAX_VAR_REFERENCES + 1)));
         $this->assertSame([null, true], $parser->substituteFor($paragraph, str_repeat('var(--undefined,)', CssParser::MAX_VAR_REFERENCES + 1)));
     }

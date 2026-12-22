@@ -3490,7 +3490,7 @@ class CssParser
             }
 
             $approximate = $approximate || $nested || isset($this->overriddenProperties[$name]);
-            $resolved .= substr($value, $position, $start - $position).$replacement;
+            $resolved = self::joinTokens(self::joinTokens($resolved, substr($value, $position, $start - $position)), $replacement);
             $position = $end + 1;
 
             if (strlen($resolved) > self::MAX_RESOLVED_LENGTH) {
@@ -3498,9 +3498,20 @@ class CssParser
             }
         }
 
-        $resolved .= substr($value, $position);
+        $resolved = self::joinTokens($resolved, substr($value, $position));
 
         return strlen($resolved) > self::MAX_RESOLVED_LENGTH ? [null, true] : [$resolved, $approximate];
+    }
+
+    /**
+     * Two parts of a value around the edge of a var(), with a space where their text would become one token: a browser
+     * substitutes tokens, so `#000` and `0%` stay a colour and its position, and a number and `px` are no length.
+     */
+    private static function joinTokens(string $before, string $after): string
+    {
+        $merges = $before !== '' && $after !== '' && preg_match('/[\w#%.\x80-\xff-]/', $before[-1]) === 1 && preg_match('/[\w%(.\x80-\xff-]/', $after[0]) === 1;
+
+        return $before.($merges ? ' ' : '').$after;
     }
 
     /**
@@ -3643,7 +3654,7 @@ class CssParser
             }
 
             $approximate = $approximate || $nested;
-            $resolved .= substr($value, $position, $start - $position).$replacement;
+            $resolved = self::joinTokens(self::joinTokens($resolved, substr($value, $position, $start - $position)), $replacement);
             $position = $end + 1;
 
             if (strlen($resolved) > self::MAX_RESOLVED_LENGTH) {
@@ -3651,7 +3662,7 @@ class CssParser
             }
         }
 
-        $resolved .= substr($value, $position);
+        $resolved = self::joinTokens($resolved, substr($value, $position));
 
         return strlen($resolved) > self::MAX_RESOLVED_LENGTH ? [false, true] : [$resolved, $approximate];
     }
