@@ -122,6 +122,17 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([], $this->analyze($this->styled('.Btn_root__aB:focus:NOT(:focus-visible){outline:none}', $button)), 'a reset for the mouse only');
     }
 
+    // `.dark &` in `.card a` is `.dark :is(.card a)`: the card itself may be the dark one.
+    public function test_a_nested_reset_below_a_theme_class_is_seen(): void
+    {
+        $css = '.card a{.dark &:focus{outline:none}}';
+
+        $this->assertHasViolation($this->analyze($this->styled($css, '<div class="card dark"><a href="/">Link</a></div>')), 'focus.outline_removed', severity: Severity::Error);
+        $this->assertHasViolation($this->analyze($this->styled($css, '<div class="dark"><div class="card"><a href="/">Link</a></div></div>')), 'focus.outline_removed', severity: Severity::Error);
+        $this->assertSame([], $this->analyze($this->styled($css, '<div class="card"><a href="/">Link</a></div>')), 'no .dark');
+        $this->assertSame([], $this->analyze($this->styled($css.' .card a{.dark &:focus-visible{outline:2px solid #005fcc}}', '<div class="card dark"><a href="/">Link</a></div>')));
+    }
+
     // A user-action state in the base (`:is(:focus, :hover)`) never holds at rest, but may while the element has focus.
     public function test_a_state_in_the_base_keeps_the_error(): void
     {

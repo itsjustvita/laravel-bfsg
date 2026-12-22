@@ -1249,6 +1249,52 @@ class CssParserTest extends TestCase
         $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('p{&:not(.x&, .n){color:#aaa}}', '<p id="t" class="y">x</p>'));
     }
 
+    // The same outside parentheses: `.dark &` asks for a .dark above the title, wherever the card is.
+    public function test_nesting_selector_after_the_start_is_one_compound(): void
+    {
+        $css = '.card .title{.dark &{color:#aaa}}';
+
+        foreach ([
+            '<div class="card dark"><p id="t" class="title">x</p></div>' => '#aaaaaa',
+            '<div class="dark"><div class="card"><p id="t" class="title">x</p></div></div>' => '#aaaaaa',
+            '<div class="card"><div class="dark"><p id="t" class="title">x</p></div></div>' => '#aaaaaa',
+            '<div class="card"><p id="t" class="title dark">x</p></div>' => '#000000',
+            '<div class="dark"><p id="t" class="title">x</p></div>' => '#000000',
+        ] as $body => $color) {
+            $this->assertSame([$color, '#ffffff', false], $this->colors($css, $body), $body);
+        }
+
+        $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('.a .b{> i &{color:#aaa}}', '<div class="a"><div class="b"><i><b id="t" class="b">x</b></i></div></div>'), 'the second of two');
+        $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('p{.x&{color:#aaa}}', '<p id="t" class="x">x</p>'), '`.x&` is p.x, not .xp');
+        $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('p{&&{color:#aaa}}', '<p id="t">x</p>'));
+        $this->assertSame(['#000000', '#ffffff', false], $this->colors('p{div&{color:#aaa}}', '<p id="t">x</p>'));
+
+        $sibling = '<div class="a"><i class="c"></i><p id="t" class="b">x</p></div>';
+        $this->assertNull((new CssParser)->simpleSelectorToXpath($this->selectors('.a > .b{.c + &{color:#aaa}}')[0]));
+        $this->assertSame(['colour'], $this->uncertaintyOf('.a > .b{.c + &{color:#aaa}}', $sibling), 'a sibling combinator stays a maybe rule');
+    }
+
+    // Only a parent that pasting would change is wrapped: the others stay readable in rules() and in reports.
+    public function test_nesting_selector_is_wrapped_only_where_pasting_is_wrong(): void
+    {
+        foreach ([
+            '.card{.dark &{color:red}}' => ['.dark .card'],
+            'p.x{.dark &{color:red}}' => ['.dark p.x'],
+            '.a .b{& .c{color:red} &.d{color:red} .e{color:red} > .f{color:red}}' => ['.a .b .c', '.a .b.d', '.a .b .e', '.a .b > .f'],
+            '.a .b{.dark &{color:red}}' => ['.dark :is(.a .b)'],
+            '.a>.b{.c>&{color:red}}' => ['.c>:is(.a>.b)'],
+            '.a .b{& + &{color:red}}' => ['.a .b + :is(.a .b)'],
+            '.a .b, .c{.dark &{color:red}}' => ['.dark :is(.a .b)', '.dark .c'],
+            '.a{.x&{color:red}}' => ['.x.a'],
+            'p.a, .b, *{.x&{color:red}}' => ['.x:is(p.a)', '.x.b', '.x:is(*)'],
+            'p{&&{color:red}}' => ['p:is(p)'],
+            '.a:not(.b .c)[title="d > e"]{.dark &{color:red}}' => ['.dark .a:not(.b .c)[title="d > e"]'],
+            '.w-\\[1px\\+2px\\]{.dark &{color:red}}' => ['.dark .w-\\[1px\\+2px\\]'],
+        ] as $css => $selectors) {
+            $this->assertSame($selectors, $this->selectors($css), $css);
+        }
+    }
+
     // `&` has the specificity of the heaviest parent, whichever one matches (CSS Nesting).
     public function test_nesting_selector_counts_the_heaviest_parent(): void
     {

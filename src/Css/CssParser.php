@@ -3329,11 +3329,13 @@ class CssParser
     /**
      * The selectors of a nested style rule: each selector of its list with every `&` replaced by a parent selector, in
      * every combination; an `&` inside parentheses (an argument such as :not(&)) stands for `:is()` of the whole parent
-     * list instead. A selector without `&`, or starting with a combinator, is relative to the parent (`& .b`, `& > .b`).
-     * Whichever parent is inserted, `&` has the specificity of the heaviest one. Null when they would be more than
-     * MAX_NESTED_SELECTOR_COMBINATIONS, one longer than MAX_NESTED_SELECTOR_BYTES, or their bytes do not fit into
-     * MAX_NESTED_RULE_BYTES (which they count against; the budget is then full): all three are known before any selector
-     * is built.
+     * list instead. A parent is inserted as text where that means the same, else in `:is()`: one with a combinator after
+     * the start of the selector (`.dark &` below `.card .title` is `.dark :is(.card .title)`, whose card may be the dark
+     * element) and one with a type joined to a compound (`.x&` below `p` is `.x:is(p)`). A selector without `&`, or
+     * starting with a combinator, is relative to the parent (`& .b`, `& > .b`). Whichever parent is inserted, `&` has the
+     * specificity of the heaviest one. Null when they would be more than MAX_NESTED_SELECTOR_COMBINATIONS, one longer than
+     * MAX_NESTED_SELECTOR_BYTES, or their bytes do not fit into MAX_NESTED_RULE_BYTES (which they count against; the
+     * budget is then full): all three are known before any selector is built.
      *
      * @param  list<array{0: string, 1: array{0: int, 1: int, 2: int}}>  $parents  weightedSelectors()
      * @return list<array{0: string, 1: array{0: int, 1: int, 2: int}}>|null
@@ -3356,7 +3358,6 @@ class CssParser
         $longest = max($lengths);
         $listBytes = array_sum($lengths) + 2 * $count + 3; // ":is(a, b)"
         $combinations = $cost = 0;
-        $inArgument = false;
         $lists = [];
 
         foreach ($this->selectorList($prelude, self::MAX_NESTED_SELECTOR_COMBINATIONS) as $selector) {
@@ -3371,10 +3372,17 @@ class CssParser
 
             $expansions = 1;
             $bytes = strlen(implode('', $parts));
+            $places = [];
 
-            foreach ($arguments as $argument) {
+            foreach ($arguments as $index => $argument) {
+                $places[] = $place = match (true) {
+                    $argument => 'argument',
+                    $index === 0 && $parts[0] === '' => 'start',
+                    $parts[$index] !== '' && str_contains(' >+~', $parts[$index][-1]) => 'compound',
+                    default => 'joined', // to the compound before it
+                };
                 $expansions *= $argument ? 1 : $count;
-                $bytes += $argument ? $listBytes : $longest;
+                $bytes += $argument ? $listBytes : $longest + ($place === 'start' ? 0 : 5); // ":is()"
 
                 if ($combinations + $expansions > self::MAX_NESTED_SELECTOR_COMBINATIONS) {
                     return null;
@@ -3387,8 +3395,7 @@ class CssParser
 
             $combinations += $expansions;
             $cost += $expansions * $bytes;
-            $inArgument = $inArgument || in_array(true, $arguments, true);
-            $lists[] = [$parts, $arguments, $this->specificity($selector, $heaviest)];
+            $lists[] = [$parts, $places, $this->specificity($selector, $heaviest)];
         }
 
         if ($this->nestedRuleBytes + $cost > self::MAX_NESTED_RULE_BYTES) {
@@ -3398,17 +3405,22 @@ class CssParser
         }
 
         $this->nestedRuleBytes += $cost;
-        $list = $inArgument ? [':is('.implode(', ', $parents).')'] : [];
+        $inserted = ['start' => $parents]; // what each `&` becomes, by its place
         $selectors = [];
 
-        foreach ($lists as [$parts, $arguments, $specificity]) {
+        foreach ($lists as [$parts, $places, $specificity]) {
             $built = [array_shift($parts)];
 
             foreach ($parts as $index => $part) {
                 $next = [];
+                $place = $places[$index];
+                $inserted[$place] ??= $place === 'argument' ? [':is('.implode(', ', $parents).')'] : array_map(
+                    fn (string $parent): string => $this->hasCombinator($parent) || ($place === 'joined' && preg_match('/^[a-zA-Z_*\\\\\x80-\xFF-]/', $parent) === 1) ? ':is('.$parent.')' : $parent,
+                    $parents,
+                );
 
                 foreach ($built as $prefix) {
-                    foreach ($arguments[$index] ? $list : $parents as $parent) {
+                    foreach ($inserted[$place] as $parent) {
                         $next[] = $prefix.$parent.$part;
                     }
                 }
@@ -3422,6 +3434,34 @@ class CssParser
         }
 
         return $selectors;
+    }
+
+    /** Whether a selector has a combinator outside parentheses, brackets, strings and escapes. */
+    private function hasCombinator(string $selector): bool
+    {
+        $stops = " >+~\\([\"'";
+        $length = strlen($selector);
+
+        for ($i = strcspn($selector, $stops); $i < $length; $i += 1 + strcspn($selector, $stops, $i + 1)) {
+            if (str_contains(' >+~', $selector[$i])) {
+                return true;
+            }
+
+            $end = match ($selector[$i]) {
+                '\\' => $i + 1,
+                '(' => self::closingParenthesis($selector, $i, true),
+                '[' => $this->closingBracket($selector, $i, true),
+                default => null, // a string outside brackets: no selector
+            };
+
+            if ($end === null) {
+                return false;
+            }
+
+            $i = $end;
+        }
+
+        return false;
     }
 
     /**
