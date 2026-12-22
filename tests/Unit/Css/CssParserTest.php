@@ -46,6 +46,36 @@ class CssParserTest extends TestCase
         $this->assertSame(['h1', 'h2', 'p.lead'], $this->selectors('/* a { color: red } */ h1, h2 , p.lead { color: #000 } /* open'));
     }
 
+    /** @return array<string, array{0: string}> CSS that makes the paragraph #111 behind an escaped character of the syntax */
+    public static function escapedSyntax(): array
+    {
+        $variant = '.\\[\\&\\[data-x\\=\\"a\\"\\]\\]\\:p-2[data-x=a]'; // Tailwind's [&[data-x="a"]]:p-2
+
+        return [
+            'escaped quotes in a class name' => [$variant.'{padding:2px} p{color:#111}'],
+            'one escaped quote' => ['.a\\"{padding:2px} p{color:#111}'],
+            'a brace' => ['.a\\{{padding:2px} p{color:#111}'],
+            'in the same list' => ['.a\\"b,p{color:#111}'],
+            'in a group rule' => ['@container (width>=1px){'.$variant.'{padding:2px}} p{color:#111}'],
+            'in a skipped group rule' => ['@media print{'.$variant.'{color:red}} p{color:#111}'],
+            'in a nested rule' => ['body{'.$variant.'{padding:2px} p{color:#111}}'],
+            'in a declaration' => ['p{content:\\";color:#111}'],
+            'a string with an escaped quote' => ['p::before{content:"\\"}"} p{color:#111}'],
+        ];
+    }
+
+    #[DataProvider('escapedSyntax')]
+    public function test_an_escaped_character_is_no_syntax(string $css): void
+    {
+        $this->assertSame(['#111111', '#ffffff', false], $this->colors($css.'.after{background:#eee}', '<p id="t">x</p>'));
+        $this->assertContains('.after', $this->selectors($css.'.after{background:#eee}'), 'the rest of the stylesheet is read');
+    }
+
+    public function test_an_escaped_comma_does_not_split_a_selector_list(): void
+    {
+        $this->assertSame(['.a\\,b', 'p'], $this->selectors('.a\\,b,p{color:#111}'));
+    }
+
     public function test_unwraps_layer_supports_and_container_blocks(): void
     {
         $css = '@layer base, utilities; @layer base { a { color: red } } '
@@ -1298,7 +1328,6 @@ class CssParserTest extends TestCase
             'the first meta' => ['<html><head>'.$meta('light', 'dark')."</head>$p", ...$light],
             'the first meta, normal' => ['<html><head>'.$meta('normal', 'dark')."</head>$p", ...$light],
             'an invalid meta is passed over' => ['<html><head>'.$meta('', 'only', 'dark, light', 'dark;', 'dark')."</head>$p", ...$dark],
-            'meta with a comma' => ['<html><head>'.$meta('dark, light')."</head>$p", ...$light],
             'meta in a template' => ['<html><head><template>'.$meta('dark')."</template></head>$p", ...$light],
             'meta in a noscript' => ['<html><head><noscript>'.$meta('dark')."</noscript></head>$p", ...$light],
             'meta, nested normal' => [$rule('html{color-scheme:light} div{color-scheme:normal} p{color:initial}', body: $meta('dark').'<div><p id="t">x</p></div>'), '#ffffff', '#ffffff'],

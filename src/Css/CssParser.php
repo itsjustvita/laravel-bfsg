@@ -3074,7 +3074,7 @@ class CssParser
     private function parseRuleBody(string $css, int &$position, array|string $selectors, array &$rules, int $orderOffset, bool $conditional, ?string $condition, int $depth, bool $nested): void
     {
         $length = strlen($css);
-        $stop = $position + strcspn($css, '{}"\'', $position);
+        $stop = $position + strcspn($css, '{}"\'\\', $position);
 
         if ($stop >= $length || $css[$stop] === '}') { // declarations only
             $this->addRules(substr($css, $position, $stop - $position), $selectors, $rules, $orderOffset, $conditional, $condition, $nested);
@@ -5905,7 +5905,7 @@ class CssParser
 
     /**
      * Read up to (and consume) the first of $terminators outside strings: braces anywhere (as in skipBlock()), others
-     * outside parentheses.
+     * outside parentheses. An escaped character is none of these: `[data-x\=\"a\"]` in a class name opens no string.
      *
      * @param  list<string>  $terminators
      * @return array{0: string, 1: ?string} text before the terminator, the terminator (null at end of input)
@@ -5920,12 +5920,14 @@ class CssParser
         for (; $position < $length; $position++) {
             $char = $css[$position];
 
+            if ($char === '\\') {
+                $position++;
+
+                continue;
+            }
+
             if ($quote !== null) {
-                if ($char === '\\') {
-                    $position++;
-                } elseif ($char === $quote) {
-                    $quote = null;
-                }
+                $quote = $char === $quote ? null : $quote;
 
                 continue;
             }
@@ -5957,12 +5959,14 @@ class CssParser
         for (; $position < $length; $position++) {
             $char = $css[$position];
 
+            if ($char === '\\') {
+                $position++;
+
+                continue;
+            }
+
             if ($quote !== null) {
-                if ($char === '\\') {
-                    $position++;
-                } elseif ($char === $quote) {
-                    $quote = null;
-                }
+                $quote = $char === $quote ? null : $quote;
 
                 continue;
             }
@@ -5982,8 +5986,8 @@ class CssParser
     }
 
     /**
-     * Split on $separator outside strings, parentheses and brackets; optionally drop nested {…} blocks. After $limit
-     * non-empty parts the rest is one more part.
+     * Split on $separator outside strings, parentheses and brackets, unless it is escaped; optionally drop nested {…}
+     * blocks. After $limit non-empty parts the rest is one more part.
      *
      * @return list<string>
      */
@@ -5999,14 +6003,16 @@ class CssParser
         for ($i = 0; $i < $length; $i++) {
             $char = $text[$i];
 
+            if ($char === '\\') {
+                $current .= $braces === 0 ? substr($text, $i, 2) : '';
+                $i++;
+
+                continue;
+            }
+
             if ($quote !== null) {
                 $current .= $char;
-
-                if ($char === '\\' && $i + 1 < $length) {
-                    $current .= $text[++$i];
-                } elseif ($char === $quote) {
-                    $quote = null;
-                }
+                $quote = $char === $quote ? null : $quote;
 
                 continue;
             }
