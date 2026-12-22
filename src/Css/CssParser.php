@@ -607,11 +607,25 @@ class CssParser
     /** @var array<string, array<string, array{value: string, important: bool}>> node path => custom properties of its style attribute */
     private array $inlineCustomProperties = [];
 
-    /** @var array<string, true> "<element id>:<name id>" of the declarations being substituted (cycle detection) */
+    /** @var array<string, bool> "<element id>:<name id>" of the declarations being substituted (cycle detection) => false once a cycle came back to it */
     private array $computingProperties = [];
 
     /** @var array{0: ?DOMElement, 1: string}|null the document element and its node path */
     private ?array $rootContext = null;
+
+    /**
+     * The `syntax` of an @property rule: a string with `*` (group 2) or a list of data types and keywords, as CSS
+     * Properties and Values 1 defines them.
+     */
+    private const PROPERTY_SYNTAX = '/^(["\'])\s*+(?:(\*)|'.self::SYNTAX_COMPONENT.'(?:\s*+\|\s*+'.self::SYNTAX_COMPONENT.')*+)\s*+\1$/D';
+
+    private const SYNTAX_COMPONENT = '(?:<(?:length|number|percentage|length-percentage|string|color|image|url|integer|angle|time|resolution|transform-function|custom-ident|transform-list)>[+#]?+|-?[a-zA-Z_][\w-]*+)';
+
+    /** @var array<string, array{0: bool, 1: ?string, 2: bool}> custom property name => whether it inherits, its initial value (null: none) and whether its syntax is another than `*`, by its @property rule (registerProperty()) */
+    private array $registeredProperties = [];
+
+    /** @var array<string, true> custom properties whose registration depends on an @supports condition the parser cannot decide: what they come to is approximate */
+    private array $undecidedRegistrations = [];
 
     /** Selectors whose custom properties are resolved globally (Tailwind v4 and most design systems declare them here). */
     private const ROOT_SELECTORS = [':root', 'html', ':host'];
@@ -650,7 +664,7 @@ class CssParser
         $this->declaredNames = $this->rootContext = null;
         $this->declarers = $this->universalDeclarers = $this->universalMaybe = $this->universalNames = $this->nameIds = [];
         $this->elementIds = $this->elements = $this->ownerOf = $this->customPropertyCache = $this->approximateProperties = [];
-        $this->inlineCustomProperties = $this->computingProperties = [];
+        $this->inlineCustomProperties = $this->computingProperties = $this->registeredProperties = $this->undecidedRegistrations = [];
         $this->cachedBytes = 0;
 
         $media = $document->styleSheetMedia();
@@ -1231,7 +1245,8 @@ class CssParser
     /**
      * Tokenize one stylesheet into qualified rules. Comments are stripped; @media is kept for
      * all/screen only; @container and @scope are unwrapped, @layer into its cascade layer, @supports by its condition (a
-     * false one is dropped, an undecidable one gives maybe rules); every other at-rule is dropped.
+     * false one is dropped, an undecidable one gives maybe rules); every other at-rule is dropped (the @property rules of
+     * the document register custom properties when parse() reads them, those of $css do not).
      * Nested style rules are flattened (see parseRuleBody()). Each rule carries the rank of its cascade layer
      * (rankLayers()); the layer names are shared with the sheets parse() read and earlier calls since.
      * $condition is the condition of the whole sheet (its media attribute, see HtmlDocument::mediaCondition());
@@ -1242,7 +1257,11 @@ class CssParser
      */
     public function parseStylesheet(string $css, int $orderOffset = 0, ?string $condition = null): array
     {
-        return $this->rankLayers($this->sheetRules($css, $orderOffset, $condition));
+        $registered = [$this->registeredProperties, $this->undecidedRegistrations];
+        $rules = $this->rankLayers($this->sheetRules($css, $orderOffset, $condition));
+        [$this->registeredProperties, $this->undecidedRegistrations] = $registered;
+
+        return $rules;
     }
 
     /**
@@ -2960,15 +2979,16 @@ class CssParser
      * layer id, layer context, undecided]; any other at-rule is skipped (@document, @-moz-document and an @supports
      * whose condition is false among them: a browser applies none of them), and so is a group rule nested
      * MAX_AT_RULE_DEPTH levels deep (truncated) and an @layer block whose prelude is not one layer name. An
-     * `@layer a, b;` statement declares its layers. Inside a block ($inBlock) a prelude ends at its closing brace, which
-     * is left for the block's parser. The layer context is baseCascadeApplies() of the block, its parent's included;
-     * `undecided` whether its rules are maybe rules (behind an undecidable @supports, its parent's included); the last
-     * is the block's conditionKey.
+     * `@layer a, b;` statement declares its layers. An @property rule registers its name (registerProperty()) where the
+     * base cascade applies, but not inside a style rule ($inRule). Inside a block ($inBlock) a prelude ends at its
+     * closing brace, which is left for the block's parser. The layer context is baseCascadeApplies() of the block, its
+     * parent's included; `undecided` whether its rules are maybe rules (behind an undecidable @supports, its parent's
+     * included); the last is the block's conditionKey.
      *
      * @param  'preference'|'viewport'|null  $condition
      * @return array{0: bool, 1: 'preference'|'viewport'|null, 2: int, 3: int, 4: bool, 5: string}|null
      */
-    private function groupRule(string $css, int &$position, bool $conditional, ?string $condition, int $depth, bool $inBlock): ?array
+    private function groupRule(string $css, int &$position, bool $conditional, ?string $condition, int $depth, bool $inBlock, bool $inRule = false): ?array
     {
         preg_match('/@([\w-]++)/A', $css, $m, 0, $position);
         $name = strtolower($m[1] ?? '');
@@ -2991,9 +3011,14 @@ class CssParser
         $supports = $name === 'supports' ? SupportsCondition::evaluate($prelude) : true;
 
         if ($supports === false || ($media === false && $name !== 'layer' && $name !== 'supports' && ! in_array($name, self::UNWRAPPED_AT_RULES, true))) {
+            $start = $position;
             $this->skipBlock($css, $position);
 
-            return null; // @font-face, @keyframes, @page, @property, @starting-style, @document, print media, a false @supports, …
+            if ($name === 'property' && ! $inRule && $this->layerContext !== self::NOT_IN_BASE) {
+                $this->registerProperty(trim($prelude), preg_replace('/\}$/D', '', substr($css, $start, $position - $start)) ?? '');
+            }
+
+            return null; // @font-face, @keyframes, @page, @starting-style, @document, print media, a false @supports, …
         }
 
         if ($depth >= self::MAX_AT_RULE_DEPTH) {
@@ -3025,6 +3050,63 @@ class CssParser
         };
 
         return [$conditional || ($name === 'media' ? str_contains($prelude, '(') : in_array($name, ['supports', 'container'], true)), $inner, $layer, $context, $this->undecided || $supports === null, $key];
+    }
+
+    /**
+     * Register a custom property from the name and the block of an @property rule. As in a browser an invalid rule
+     * registers nothing and an earlier valid one stays: it needs a `syntax` (PROPERTY_SYNTAX), `inherits`, and an
+     * `initial-value` without var() that is no CSS-wide keyword, which only the syntax `*` may leave out. Invalid
+     * descriptors are ignored. The last rule in document order wins; that a browser prefers the one in the later cascade
+     * layer is not modelled. Behind an undecidable @supports a rule that would change the registration makes the name
+     * approximate instead (undecidedRegistrations). Neither the initial value nor a declared value is checked against the
+     * syntax or computed by it (`em` in a registered <length> stays relative to where it is used). Only names
+     * parseProperties() reads are registered: a declaration of another one would be missed.
+     */
+    private function registerProperty(string $name, string $block): void
+    {
+        if (preg_match('/^--[\w-]+$/D', $name) !== 1) {
+            return;
+        }
+
+        $descriptors = [];
+
+        foreach ($this->splitTopLevel($block, ';', true) as $descriptor) {
+            [$key, $value] = array_map('trim', [...explode(':', $descriptor, 2), '']);
+            $key = strtolower($key);
+            $valid = match ($key) {
+                'syntax' => preg_match('/^(["\']).*\1$/Ds', $value) === 1,
+                'inherits' => in_array(strtolower($value), ['true', 'false'], true),
+                'initial-value' => preg_match('/!\s*+important$/Di', $value) !== 1,
+                default => false,
+            };
+
+            if ($valid) {
+                $descriptors[$key] = $value;
+            }
+        }
+
+        $initial = $descriptors['initial-value'] ?? null;
+
+        if (! isset($descriptors['syntax'], $descriptors['inherits']) || preg_match(self::PROPERTY_SYNTAX, $descriptors['syntax'], $m) !== 1
+            || ($initial === null ? ! isset($m[2]) : stripos($initial, 'var(') !== false || self::isCssWideKeyword($initial))) {
+            return;
+        }
+
+        $registration = [strtolower($descriptors['inherits']) === 'true', $initial, ! isset($m[2])];
+
+        if ($this->undecided) {
+            $this->undecidedRegistrations += $registration === ($this->registeredProperties[$name] ?? null) ? [] : [$name => true];
+
+            return;
+        }
+
+        $this->registeredProperties[$name] = $registration;
+        unset($this->undecidedRegistrations[$name]);
+    }
+
+    private static function isCssWideKeyword(string $value): bool
+    {
+        return in_array(strtolower(trim($value)), ['initial', ...self::INHERITING_KEYWORDS], true);
     }
 
     /**
@@ -3091,7 +3173,7 @@ class CssParser
             $begin = $position;
 
             if (($css[$position] ?? '') === '@') {
-                $group = $this->groupRule($css, $position, $conditional, $condition, $depth, true);
+                $group = $this->groupRule($css, $position, $conditional, $condition, $depth, true, true);
 
                 if ($group === null) {
                     continue; // a statement at-rule (parseProperties() ignores it) or a skipped block
@@ -3479,17 +3561,24 @@ class CssParser
             $comma = strpos($inner, ',');
             $fallback = $comma === false ? null : trim(substr($inner, $comma + 1));
 
-            if (isset($properties[$name])) {
+            if (isset($this->registeredProperties[$name])) {
+                [$replacement, $nested] = $this->registeredOnRoot($name, $depth + 1);
+
+                if ($replacement === null && $fallback !== null) {
+                    [$replacement, $fallbackApproximate] = $this->substitute($fallback, $depth + 1);
+                    $nested = $nested || $fallbackApproximate;
+                }
+            } elseif (isset($properties[$name])) {
                 [$replacement, $nested] = $this->resolvedProperties[($depth + 1).':'.$name] ??= $this->substitute($properties[$name], $depth + 1);
             } else {
                 [$replacement, $nested] = $fallback === null ? [null, true] : $this->substitute($fallback, $depth + 1);
             }
 
-            if ($replacement === null) {
+            if (! is_string($replacement)) {
                 return [null, true];
             }
 
-            $approximate = $approximate || $nested || isset($this->overriddenProperties[$name]);
+            $approximate = $approximate || $nested || isset($this->overriddenProperties[$name]) || isset($this->undecidedRegistrations[$name]);
             $resolved = self::joinTokens(self::joinTokens($resolved, substr($value, $position, $start - $position)), $replacement);
             $position = $end + 1;
 
@@ -3516,7 +3605,8 @@ class CssParser
 
     /**
      * Custom properties declared on :root, html or :host by rules of the base cascade (inBaseCascade(); cascade
-     * winner), and on <html style>. Names that other rules of the base cascade also declare are recorded as overridden.
+     * winner), and on <html style>. Names that other rules of the base cascade also declare are recorded as overridden. A
+     * registered name (registerProperty()) that is not declared there, or by a CSS-wide keyword, has its initial value.
      *
      * @return array<string, string>
      */
@@ -3560,7 +3650,15 @@ class CssParser
             }
         }
 
-        return $this->customProperties = array_map(fn (array $winner) => $winner['declaration']['value'], $winners);
+        $values = array_map(fn (array $winner) => $winner['declaration']['value'], $winners);
+
+        foreach ($this->registeredProperties as $name => [, $initial]) {
+            if ($initial !== null && (! isset($values[$name]) || self::isCssWideKeyword($values[$name]))) {
+                $values[$name] = $initial;
+            }
+        }
+
+        return $this->customProperties = $values;
     }
 
     /**
@@ -3569,7 +3667,9 @@ class CssParser
      * var() references inside the value are substituted where the winning declaration sits, as in the CSS computed
      * value. Null when the property is undefined, `initial` (the guaranteed-invalid value), invalid at computed-value
      * time (a reference without value or fallback, a cycle) or beyond a limit (nesting deeper than 8 levels,
-     * MAX_VAR_REFERENCES, the cache budget).
+     * MAX_VAR_REFERENCES, the cache budget). A name registered by @property (registerProperty()) has its initial value
+     * instead of being undefined, inherits only when it is registered to, and counts as `unset` where it is invalid; with
+     * the syntax `*` an invalid value stays undefined.
      */
     public function customProperty(DOMElement $element, string $name): ?string
     {
@@ -3643,6 +3743,7 @@ class CssParser
             }
 
             [$replacement, $nested] = $this->customPropertyValue($element, $key, $name, $depth + 1);
+            $nested = $nested || isset($this->undecidedRegistrations[$name]);
 
             if ($replacement === null && $fallback !== null) {
                 [$replacement, $fallbackApproximate] = $this->substituteIn($element, $key, $fallback, $depth + 1);
@@ -3673,7 +3774,8 @@ class CssParser
      * the nearest owner (an element whose own rules, maybe rules or style attribute declare custom properties) upwards,
      * so elements that merely inherit add no cache entries. The result is cached at every element visited, keyed by
      * compact ids; a lookup that would grow the cache beyond MAX_CACHED_CUSTOM_PROPERTIES entries or
-     * MAX_CACHED_CUSTOM_PROPERTY_BYTES is unresolvable.
+     * MAX_CACHED_CUSTOM_PROPERTY_BYTES is unresolvable. A registered name without inheritance is looked up on the element
+     * itself and follows only `inherit` to the parent: an element that is no owner has the initial value, without an entry.
      *
      * @return array{0: string|null|false, 1: bool} value (null: undefined, `initial` or invalid at computed-value time,
      *                                              false: unresolvable) and whether it is approximate
@@ -3681,13 +3783,20 @@ class CssParser
     private function customPropertyValue(DOMElement $element, string $key, string $name, int $depth): array
     {
         $this->prepareCustomProperties();
+        [$inherits, $initial, $typed] = $this->registeredProperties[$name] ?? [true, null, false];
 
         if (! isset($this->declaredNames[$name])) {
-            return [null, false];
+            return [$initial, false];
         }
 
         $universal = isset($this->universalNames[$name]);
-        $id = $universal ? $this->elementId($element, $key) : $this->nearestOwner($element, $key);
+
+        // The root goes on: :host declarations count for it.
+        if (! $inherits && ! $universal && ! isset($this->customOwners[$key]) && $element->parentNode instanceof DOMElement) {
+            return [$initial, false];
+        }
+
+        $id = $universal || ! $inherits ? $this->elementId($element, $key) : $this->nearestOwner($element, $key);
         $suffix = ':'.$depth.':'.$this->nameId($name);
         $inheriting = []; // cache slots of the visited elements that take the value of the next one, with their own uncertainty
         $result = null;
@@ -3704,10 +3813,26 @@ class CssParser
 
             [$raw, $maybe] = $this->ownCustomProperty($node, $nodeKey, $name);
             $keyword = $raw === null ? null : strtolower(trim($raw));
+            $maybe = $maybe || $keyword === 'revert-layer';
 
             if ($raw !== null && ! in_array($keyword, self::INHERITING_KEYWORDS, true)) {
-                [$value, $nested] = $keyword === 'initial' ? [null, false] : $this->declaredCustomProperty($node, $nodeKey, $id, $name, $raw, $depth);
-                $result = [$value, $nested || $maybe];
+                [$value, $nested] = $keyword === 'initial' ? [$initial, false] : $this->declaredCustomProperty($node, $nodeKey, $id, $name, $raw, $depth);
+                $maybe = $maybe || $nested;
+
+                if ($value !== null || ! $typed || $keyword === 'initial') {
+                    $result = [$value, $maybe];
+
+                    break;
+                }
+
+                $keyword = 'unset'; // invalid at computed-value time
+            }
+
+            // The root inherits the initial value; without an own declaration rootCustomProperty() decides (:host).
+            $root = ! $node->parentNode instanceof DOMElement;
+
+            if ($root ? $keyword !== null && isset($this->registeredProperties[$name]) : ! $inherits && $keyword !== 'inherit') {
+                $result = [$initial, $maybe];
 
                 break;
             }
@@ -3716,8 +3841,8 @@ class CssParser
                 return [false, true];
             }
 
-            $inheriting[] = [$slot, $maybe || $keyword === 'revert-layer'];
-            $id = $universal ? $this->parentId($id) : $this->nextOwner($id);
+            $inheriting[] = [$slot, $maybe];
+            $id = $universal || ! $inherits ? $this->parentId($id) : $this->nextOwner($id);
         }
 
         [$value, $approximate] = $result ?? $this->rootCustomProperty($name, $depth);
@@ -3736,14 +3861,17 @@ class CssParser
 
     /**
      * The element's own cascaded declaration of $name among its matching rules (as in declarationsFor()) and its style
-     * attribute, and whether a maybe rule covering the element declares $name with more weight.
+     * attribute, and whether a maybe rule covering the element declares $name with more weight; for a registered name only
+     * one that comes to another value (registeredOutcome()).
      *
      * @return array{0: ?string, 1: bool}
      */
     private function ownCustomProperty(DOMElement $element, string $key, string $name): array
     {
         $declarers = $this->declarers[$name] ?? [];
-        $value = $weight = $maybe = null;
+        $value = $weight = null;
+        $maybe = false;
+        $registered = isset($this->registeredProperties[$name]);
         $definite = [
             ...$this->declaring($this->index[$key] ?? [], $declarers),
             ...$this->declaring($this->customIndex[$key] ?? [], $declarers),
@@ -3768,10 +3896,35 @@ class CssParser
 
         foreach ([...$this->declaring($this->maybeIndex[$key] ?? [], $declarers), ...$this->universalMaybe[$name] ?? []] as $position) {
             $candidate = $this->declarationWeight($position, $name);
-            $maybe = $candidate !== null && ($maybe === null || $candidate > $maybe) ? $candidate : $maybe;
+
+            if ($candidate !== null && ($weight === null || $candidate > $weight)
+                && (! $registered || $this->registeredOutcome($name, $this->rules[$position]['properties'][$name]['value']) !== $this->registeredOutcome($name, $value))) {
+                $maybe = true;
+
+                break;
+            }
         }
 
-        return [$value, $maybe !== null && ($weight === null || $maybe > $weight)];
+        return [$value, $maybe];
+    }
+
+    /**
+     * What a declaration of a registered name (null: none) comes to, in a form that compares equal for the same outcome on
+     * the same element: `initial` also for the text of the initial value, for `unset` and for no declaration when the name
+     * does not inherit; `inherit` for these two when it does. Tailwind v4 repeats its registrations as declarations for
+     * browsers without @property, behind an @supports condition the parser cannot decide: they change nothing.
+     */
+    private function registeredOutcome(string $name, ?string $raw): string
+    {
+        [$inherits, $initial] = $this->registeredProperties[$name];
+        $raw = trim($raw ?? 'unset');
+        $keyword = strtolower($raw);
+
+        return match (true) {
+            $keyword === 'unset' || $keyword === 'revert' => $inherits ? 'inherit' : 'initial',
+            $keyword === 'initial' || $keyword === 'inherit' => $keyword,
+            default => $raw === $initial ? 'initial' : $raw,
+        };
     }
 
     /** @return list<int>|null cascade weight of the rule's declaration of $name, null when it does not declare it */
@@ -3842,6 +3995,8 @@ class CssParser
         $guard = $id.':'.$nameId;
 
         if (isset($this->computingProperties[$guard])) {
+            $this->computingProperties[$guard] = false;
+
             return [null, true]; // a cycle: invalid at computed-value time
         }
 
@@ -3851,6 +4006,11 @@ class CssParser
 
         $this->computingProperties[$guard] = true;
         [$value, $approximate] = $this->substituteIn($element, $key, $raw, $depth);
+
+        if (! $this->computingProperties[$guard] && isset($this->registeredProperties[$name])) {
+            $value = null; // also when a fallback or an initial value inside the cycle gave it one
+        }
+
         unset($this->computingProperties[$guard]);
 
         return $this->remember($slot, $value, $approximate) ? [$value, $approximate] : [false, true];
@@ -3858,21 +4018,44 @@ class CssParser
 
     /**
      * $name when no element declares it: the root custom properties (customProperties()), which add :host
-     * declarations and :root rules beyond the index budget, substituted in the document element's context.
+     * declarations and :root rules beyond the index budget, substituted in the document element's context. The initial
+     * value of a registered name where it has none.
      *
      * @return array{0: string|null|false, 1: bool}
      */
     private function rootCustomProperty(string $name, int $depth): array
     {
         $raw = $this->customProperties()[$name] ?? null;
-        $keyword = $raw === null ? null : strtolower(trim($raw));
-        [$root, $rootKey] = $this->rootContext ??= [$this->document?->root(), $this->document?->root() === null ? '' : $this->nodeKey($this->document->root())];
+        [, $initial, $typed] = $this->registeredProperties[$name] ?? [true, null, false];
+        [$root, $rootKey] = $this->rootContext();
 
-        if ($raw === null || $root === null || $keyword === 'initial' || in_array($keyword, self::INHERITING_KEYWORDS, true)) {
-            return [null, false];
+        if ($raw === null || $root === null || self::isCssWideKeyword($raw)) {
+            return [$initial, false];
         }
 
-        return $this->declaredCustomProperty($root, $rootKey, -1, $name, $raw, $depth);
+        [$value, $approximate] = $this->declaredCustomProperty($root, $rootKey, -1, $name, $raw, $depth);
+
+        return [$value ?? ($typed ? $initial : null), $approximate];
+    }
+
+    /**
+     * A registered name on the document element for the root-only substitute(): the value the element lookup gives it.
+     *
+     * @return array{0: string|null|false, 1: bool}
+     */
+    private function registeredOnRoot(string $name, int $depth): array
+    {
+        [$root, $rootKey] = $this->rootContext();
+
+        return $root === null ? [$this->registeredProperties[$name][1], false] : $this->customPropertyValue($root, $rootKey, $name, $depth);
+    }
+
+    /** @return array{0: ?DOMElement, 1: string} the document element and its node path */
+    private function rootContext(): array
+    {
+        $root = $this->document?->root();
+
+        return $this->rootContext ??= [$root, $root === null ? '' : $this->nodeKey($root)];
     }
 
     /** Store a cache entry within MAX_CACHED_CUSTOM_PROPERTIES and MAX_CACHED_CUSTOM_PROPERTY_BYTES; false when it does not fit. */
@@ -3943,8 +4126,11 @@ class CssParser
         }
 
         foreach ($winners as $name => $winner) {
-            if (! in_array(strtolower(trim($winner['declaration']['value'])), self::INHERITING_KEYWORDS, true)) {
-                $this->universalNames[$name] = true; // a universal inherit is the same as no declaration
+            $keyword = strtolower(trim($winner['declaration']['value']));
+
+            // A universal inherit is the same as no declaration, except for a name registered without inheritance.
+            if (! in_array($keyword, self::INHERITING_KEYWORDS, true) || ($keyword === 'inherit' && ! ($this->registeredProperties[$name][0] ?? true))) {
+                $this->universalNames[$name] = true;
             }
         }
 

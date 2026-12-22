@@ -2404,6 +2404,252 @@ class CssParserTest extends TestCase
         $this->assertSame(['#777', false], $parser->substituteFor($this->target($document), 'var(--a, #777)'));
     }
 
+    // D4 control: names without an @property rule behave the same with and without support for it.
+    public function test_unregistered_custom_properties_are_unchanged(): void
+    {
+        $nested = '<div><p id="t">x</p></div>';
+
+        foreach (['', '@property --other{syntax:"<color>";inherits:false;initial-value:#111111}'] as $other) {
+            $this->assertSame(['#00ff00', '#ffffff', false], $this->colors($other.'p{color:var(--c,#0f0)}', $nested), 'undeclared');
+            $this->assertSame(['#000000', '#ffffff', true], $this->colors($other.'p{color:var(--c)}', $nested));
+            $this->assertSame(['#ff0000', '#ffffff', false], $this->colors($other.'div{--c:#f00} p{color:var(--c,#0f0)}', $nested), 'inherited');
+            $this->assertSame(['#ff0000', '#ffffff', false], $this->colors($other.'div{--c:#f00} p{--c:unset;color:var(--c,#0f0)}', $nested));
+            $this->assertSame(['#00ff00', '#ffffff', false], $this->colors($other.'div{--c:#f00} *{--c:initial} p{color:var(--c,#0f0)}', $nested));
+            $this->assertSame(['#00ff00', '#ffffff', false], $this->colors($other.'div{--c:#f00} p{--c:var(--nope);color:var(--c,#0f0)}', $nested));
+            $this->assertSame(['#00ff00', '#ffffff', true], $this->colors($other.'p{--c:var(--d);--d:var(--c);color:var(--c,#0f0)}', $nested), 'a cycle');
+            $this->assertSame(['#0000ff', '#ffffff', true], $this->colors($other.'p{--c:var(--d);--d:var(--c,#00f);color:var(--c,#0f0)}', $nested), 'a cycle with a fallback inside is an estimate');
+        }
+    }
+
+    /** `@property --c`, or another name; null leaves a descriptor out. */
+    private static function property(?string $inherits = 'false', ?string $initial = '#111111', ?string $syntax = '"<color>"', string $name = '--c'): string
+    {
+        $descriptors = array_filter(['syntax' => $syntax, 'inherits' => $inherits, 'initial-value' => $initial], fn (?string $value): bool => $value !== null);
+
+        return "@property $name{".implode(';', array_map(fn (string $key, string $value): string => "$key:$value", array_keys($descriptors), $descriptors)).'}';
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2?: bool}> D4: the CSS of `<div><p id="t">` and the colour of the paragraph in Chromium 161, whether it is approximate here */
+    public static function registeredProperties(): array
+    {
+        [$no, $yes, $use, $red] = [self::property(), self::property('true'), 'p{color:var(--c)}', 'div{--c:#f00}'];
+        $fallback = 'p{color:var(--c,#0f0)}';
+
+        return [
+            'nothing declared' => [$no.$use, '#111111'],
+            'nothing declared, with a fallback' => [$no.$fallback, '#111111'],
+            'the parent declares, inherits false' => [$no.$red.$use, '#111111'],
+            'the parent declares, inherits true' => [$yes.$red.$use, '#ff0000'],
+            'the root declares, inherits false' => [$no.':root{--c:#f00}'.$use, '#111111'],
+            'the root declares, inherits true' => [$yes.':root{--c:#f00}'.$use, '#ff0000'],
+            ':host declares, inherits false' => [$no.':host{--c:#f00}'.$use, '#111111'],
+            'own value' => [$no.$red.'p{--c:#00f;color:var(--c)}', '#0000ff'],
+            'own style attribute' => [$no.$red.'p{color:var(--c)}', '#0000ff', false, '--c:#00f'],
+            'own initial' => [$no.'p{--c:initial;color:var(--c)}', '#111111'],
+            'own initial, inherits true' => [$yes.$red.'p{--c:initial;color:var(--c)}', '#111111'],
+            'own inherit, inherits false' => [$no.$red.'p{--c:inherit;color:var(--c)}', '#ff0000'],
+            'own inherit, the grandparent declares, inherits false' => [$no.'body{--c:#f00} p{--c:inherit;color:var(--c)}', '#111111'],
+            'universal inherit, inherits false' => [$no.'body{--c:#f00 !important} *{--c:inherit}'.$use, '#ff0000'],
+            'own unset, inherits false' => [$no.$red.'p{--c:unset;color:var(--c)}', '#111111'],
+            'own unset, inherits true' => [$yes.$red.'p{--c:unset;color:var(--c)}', '#ff0000'],
+            'own revert, inherits false' => [$no.$red.'p{--c:revert;color:var(--c)}', '#111111'],
+            'invalid at computed-value time, inherits false' => [$no.$red.'p{--c:var(--nope);color:var(--c)}', '#111111'],
+            'invalid at computed-value time, inherits true' => [$yes.$red.'p{--c:var(--nope);color:var(--c)}', '#ff0000'],
+            'invalid at computed-value time on the root' => [$yes.':root{--c:var(--nope)}'.$use, '#111111'],
+            'a universal invalid value outweighs the root' => [$yes.':root{--c:#f00} *{--c:var(--nope) !important}'.$use, '#111111'],
+            'own inherit on the root' => [$yes.'html{--c:inherit}'.$use, '#111111'],
+            'own cycle' => [$no.'p{--c:var(--d);--d:var(--c);color:var(--c,red)}', '#111111', true],
+            'own cycle, inherits true' => [$yes.$red.'p{--c:var(--d);--d:var(--c);color:var(--c,red)}', '#ff0000', true],
+            'own cycle of two registered names' => [$no.self::property(initial: '#222222', name: '--d').'p{--c:var(--d);--d:var(--c);color:var(--c,red)}', '#111111', true],
+            'own cycle with a fallback inside' => [$no.'p{--c:var(--d);--d:var(--c,blue);color:var(--c,red)}', '#111111', true],
+            'own cycle inside a function' => [$no.'p{--c:color-mix(in srgb,var(--d),white);--d:var(--c);color:var(--c,red)}', '#111111', true],
+            'the last valid rule' => [$no.self::property(initial: '#222222').$use, '#222222'],
+            'a later rule without inherits' => [$no.self::property(null, '#222222').$use, '#111111'],
+            'a colour without an initial value' => [self::property(initial: null).$red.$use, '#ff0000'],
+            'an initial value with var()' => [self::property(initial: 'var(--d)').':root{--d:#222}'.$red.$use, '#ff0000'],
+            'any syntax with var()' => [self::property(initial: 'var(--d)', syntax: '"*"').':root{--d:#222}'.$red.$use, '#ff0000'],
+            'a CSS-wide keyword as the initial value' => [self::property(initial: 'inherit', syntax: '"*"').$red.$use, '#ff0000'],
+            'any syntax without an initial value, inherits false' => [self::property(initial: null, syntax: '"*"').$red.$fallback, '#00ff00'],
+            'any syntax without an initial value, own inherit' => [self::property(initial: null, syntax: '"*"').$red.'p{--c:inherit;color:var(--c,#0f0)}', '#ff0000'],
+            'any syntax without an initial value, inherits true' => [self::property('true', null, '"*"').$red.$fallback, '#ff0000'],
+            'any syntax with an empty initial value' => [self::property(initial: '', syntax: '"*"').'p{color:var(--c,#0f0)rgb(1,2,3)}', '#010203'],
+            'any syntax, invalid at computed-value time' => [self::property('true', syntax: '"*"').$red.'p{--c:var(--nope);color:var(--c,#0f0)}', '#00ff00'],
+            'any syntax, invalid at computed-value time, inherits false' => [self::property(syntax: '"*"').'p{--c:var(--nope);color:var(--c,#0f0)}', '#00ff00'],
+            'any syntax, the parent is invalid at computed-value time' => [self::property('true', syntax: '"*"').'div{--c:var(--nope)}'.$fallback, '#00ff00'],
+            'any syntax, invalid on the root' => [self::property('true', syntax: '"*"').':root{--c:var(--nope)}'.$fallback, '#00ff00'],
+            'any syntax, own cycle with a fallback' => [self::property(syntax: '"*"').'p{--c:var(--c,#00f);color:var(--c,#0f0)}', '#00ff00', true],
+            'an important initial value is ignored' => [self::property(initial: '#111111 !important').$red.$use, '#ff0000'],
+            'names and keywords in any case' => ['@PROPERTY --c{SYNTAX:"<color>";Inherits:FALSE;INITIAL-VALUE:#111111}'.$red.$use, '#111111'],
+            'an unknown inherits is ignored' => ['@property --c{syntax:"<color>";inherits:false;inherits:maybe;initial-value:#111111}'.$red.$use, '#111111'],
+            'the last initial value' => ['@property --c{syntax:"<color>";inherits:false;initial-value:#222;initial-value:#111}'.$red.$use, '#111111'],
+            'single quotes and a multiplier' => [self::property(syntax: "' <color># | none '").$red.$use, '#111111'],
+            'an unquoted syntax' => [self::property(syntax: '*').$red.$use, '#ff0000'],
+            'an unknown syntax' => [self::property(syntax: '"<foo>"').$red.$use, '#ff0000'],
+            'an empty syntax' => [self::property(syntax: '""').$red.$use, '#ff0000'],
+            'any syntax in a list' => [self::property(syntax: '"* | <color>"').$red.$use, '#ff0000'],
+            'another name' => [self::property(name: '--C').$red.$use, '#ff0000'],
+            'two names' => [self::property(name: '--c, --d').$red.$use, '#ff0000'],
+            'unclosed at the end' => [$red.$use.rtrim($no, '}'), '#111111'],
+            'in print' => ['@media print{'.$no.'}'.$fallback, '#00ff00'],
+            'in a preference query' => ['@media (prefers-color-scheme:dark){'.$no.'}'.$fallback, '#00ff00'],
+            'in a viewport query' => ['@media (min-width:1px){'.$no.'}'.$fallback, '#111111'],
+            'in a true @supports' => ['@supports (color:red){'.$no.'}'.$fallback, '#111111'],
+            'in a false @supports' => ['@supports not (color:red){'.$no.'}'.$fallback, '#00ff00'],
+            'in an undecidable @supports: the estimate is the CSS without it' => ['@supports (hyphens:auto){'.$no.'}'.$fallback, '#00ff00', true],
+            'in an undecidable @supports, as registered before' => [$no.'@supports (hyphens:auto){'.$no.'}'.$fallback, '#111111'],
+            'in an undecidable @supports, registered again after it' => ['@supports (hyphens:auto){'.self::property(initial: '#222222').'}'.$no.$fallback, '#111111'],
+            'in an undecidable @supports, invalid' => ['@supports (hyphens:auto){'.self::property(null).'}'.$fallback, '#00ff00'],
+            'in a layer' => ['@layer x{'.$no.'}'.$fallback, '#111111'],
+            'in a style rule' => ['div{'.$no.'}'.$fallback, '#00ff00'],
+            'in a group in a style rule' => ['div{@media all{'.$no.'}}'.$fallback, '#00ff00'],
+        ];
+    }
+
+    #[DataProvider('registeredProperties')]
+    public function test_registered_custom_properties(string $css, string $color, bool $approximate = false, string $style = ''): void
+    {
+        $this->assertSame([$color, '#ffffff', $approximate], $this->colors($css, "<div><p id=\"t\" style=\"$style\">x</p></div>"));
+    }
+
+    // D4: the root map and the element lookup give the root the same values.
+    public function test_registered_custom_properties_of_the_root(): void
+    {
+        $css = self::property().self::property(name: '--u').self::property(name: '--k').self::property('true', name: '--n').self::property(initial: null, syntax: '"*"', name: '--a').self::property(name: '--h')
+            .self::property(name: '--y').':root{--c:#f00;--k:unset;--n:var(--nope);--ref:var(--u);--y:var(--z);--z:var(--y)} :host{--h:#00f}';
+        [$parser, $document] = $this->parsed($css, '<p id="t">x</p>');
+        $root = $document->root();
+
+        foreach (['--c' => '#f00', '--u' => '#111111', '--k' => '#111111', '--n' => '#111111', '--a' => null, '--h' => '#00f', '--ref' => '#111111', '--y' => '#111111'] as $name => $value) {
+            $this->assertSame($value, $parser->customProperty($root, $name), $name);
+            $this->assertSame($value, $parser->resolveVariables("var($name)"), $name);
+        }
+
+        $this->assertSame(['#f00', '#111111', '#111111', '#00f'], [$parser->customProperties()['--c'], $parser->customProperties()['--u'], $parser->customProperties()['--k'], $parser->customProperties()['--h']]);
+        $this->assertArrayNotHasKey('--a', $parser->customProperties());
+        $this->assertSame('#0f0', $parser->resolveVariables('var(--a, #0f0)'));
+        $this->assertSame('#111111', $parser->customProperty($this->target($document), '--h'), ':host counts for the root only');
+    }
+
+    // D4: Tailwind v4 repeats its registrations for old browsers behind an @supports condition the parser cannot decide.
+    public function test_a_fallback_that_agrees_with_the_registration_is_no_uncertainty(): void
+    {
+        $fallback = fn (string $value): string => "@layer properties{@supports (-webkit-hyphens:none) and (not (margin-trim:inline)){*,:before,::backdrop{--c:$value}}}";
+        $use = '<div><p id="t">x</p></div>';
+
+        foreach (['initial', '#111111', 'unset'] as $value) {
+            $this->assertSame(['#111111', '#ffffff', false], $this->colors(self::property().'div{--c:#f00}p{color:var(--c)}'.$fallback($value), $use), $value);
+        }
+
+        $this->assertSame(['#111111', '#ffffff', true], $this->colors(self::property().'p{color:var(--c)}'.$fallback('#222'), $use), 'another value may apply');
+        $this->assertSame(['#111111', '#ffffff', true], $this->colors(self::property().'p{color:var(--c)}'.$fallback('inherit'), $use));
+        $this->assertSame(['#111111', '#ffffff', true], $this->colors(self::property().'p{color:var(--c)}p:has(b){--c:#222}p:nth-child(1){--c:initial}', '<b></b><p id="t">x</p>'), 'one that agrees does not hide one that does not');
+        $this->assertSame(['#ff0000', '#ffffff', true], $this->colors(self::property('true').'div{--c:#f00}p{color:var(--c)}'.$fallback('initial'), $use), 'an inherited value is not the initial one');
+        $this->assertSame(['#0000ff', '#ffffff', false], $this->colors(self::property().'p{--c:#00f;color:var(--c)}'.$fallback('initial'), $use), 'outweighed');
+        $this->assertSame(['#0000ff', '#ffffff', true], $this->colors(self::property().'@layer properties{p{--c:#00f}}p{color:var(--c)}'.$fallback('initial').'@layer properties{@supports (-webkit-x:y){p{--c:initial}}}', $use));
+        $this->assertSame(['#000000', '#ffffff', true], $this->colors('p{color:var(--c)}'.$fallback('initial'), $use), 'unregistered: as before');
+    }
+
+    public function test_registrations_belong_to_the_parsed_document(): void
+    {
+        $document = fn (string $css): HtmlDocument => HtmlDocument::fromHtml('<html><head><style>'.$css.'</style></head><body><p id="t">x</p></body></html>');
+        $parser = new CssParser;
+        $value = fn (HtmlDocument $document): ?string => $parser->customProperty($this->target($document), '--c');
+
+        $parser->parse($first = $document(self::property()));
+        $parser->parseStylesheet(self::property(initial: '#222222').self::property(name: '--d'));
+        $this->assertSame('#111111', $value($first), 'parseStylesheet() leaves the document alone');
+        $this->assertNull($parser->customProperty($this->target($first), '--d'));
+
+        $parser->parse($second = $document('p{color:red}'));
+        $this->assertNull($value($second));
+    }
+
+    /** The gradient utilities of Tailwind v4 (`.from-*` and `.to-*` in short) with their registrations. */
+    private const TAILWIND_GRADIENT = '@property --tw-gradient-position{syntax:"*";inherits:false}@property --tw-gradient-from{syntax:"<color>";inherits:false;initial-value:#0000}'
+        .'@property --tw-gradient-via{syntax:"<color>";inherits:false;initial-value:#0000}@property --tw-gradient-to{syntax:"<color>";inherits:false;initial-value:#0000}'
+        .'@property --tw-gradient-stops{syntax:"*";inherits:false}@property --tw-gradient-via-stops{syntax:"*";inherits:false}'
+        .'@property --tw-gradient-from-position{syntax:"<length-percentage>";inherits:false;initial-value:0%}@property --tw-gradient-to-position{syntax:"<length-percentage>";inherits:false;initial-value:100%}'
+        .'.bg-linear-to-b{--tw-gradient-position:to bottom in oklab;background-image:linear-gradient(var(--tw-gradient-stops))}'
+        .'.from-black{--tw-gradient-from:#000;--tw-gradient-stops:var(--tw-gradient-via-stops,var(--tw-gradient-position),var(--tw-gradient-from)var(--tw-gradient-from-position),var(--tw-gradient-to)var(--tw-gradient-to-position))}'
+        .'.to-gray{--tw-gradient-to:#222;--tw-gradient-stops:var(--tw-gradient-via-stops,var(--tw-gradient-position),var(--tw-gradient-from)var(--tw-gradient-from-position),var(--tw-gradient-to)var(--tw-gradient-to-position))}';
+
+    // D4: the positions nobody declares are the registered 0% and 100%, so the stops resolve; before, the whole gradient was unknown.
+    public function test_a_tailwind_v4_gradient_resolves_its_first_stop(): void
+    {
+        $css = self::TAILWIND_GRADIENT.'p{color:#fff}';
+
+        foreach (['', '@layer properties{@supports (-webkit-hyphens:none){*{--tw-gradient-position:initial;--tw-gradient-from:#0000;--tw-gradient-to:#0000;--tw-gradient-stops:initial;--tw-gradient-via-stops:initial;--tw-gradient-from-position:0%;--tw-gradient-to-position:100%}}}'] as $fallback) {
+            $page = fn (string $body): array => $this->pageColors("<html><head><style>@layer properties;$css$fallback</style></head><body>$body</body></html>");
+
+            $this->assertSame(['#ffffff', '#000000', ['backdrop']], $page('<div class="bg-linear-to-b from-black to-gray"><p id="t">x</p></div>'));
+            $this->assertSame(['#ffffff', '#ffffff', ['backdrop']], $page('<div class="from-black"><div class="bg-linear-to-b to-gray"><p id="t">x</p></div></div>'), 'the from-* of a parent is not inherited: this gradient starts transparent');
+        }
+    }
+
+    // D4: a registered name that no rule declares, or that does not inherit, adds no cache entry per element.
+    #[Group('performance')]
+    public function test_registered_names_cost_no_cache_entries_per_element(): void
+    {
+        $css = '.o{--o:1}';
+
+        for ($i = 0; $i < 2000; $i++) {
+            $css .= self::property($i % 2 === 0 ? 'false' : 'true', name: "--r$i").($i % 4 === 0 ? ":root{--r$i:#f00}" : '');
+        }
+
+        $css .= implode('', array_map(fn (int $i): string => ".c$i{color:var(--r$i);background:var(--r".($i + 1).')}', range(0, 1998)));
+        // In groups of 100: the node path of one of 20 000 siblings costs more than all look-ups.
+        $body = implode('', array_map(fn (int $i): string => '<p class="o c'.($i % 1999).'">x</p>'.($i % 100 === 0 ? '</div><div>' : ''), range(1, 20000)));
+        [$parser, $document] = $this->parsed($css, '<div>'.$body.'</div>');
+        $paragraphs = $document->query('//p');
+        $parser->buildIndex();
+
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $start = microtime(true);
+        $colors = array_unique(array_map(fn (DOMElement $element): string => implode(' ', $parser->substituteFor($element, 'var(--r0)var(--r1)var(--r2)var(--r3)')), $paragraphs));
+        $elapsed = microtime(true) - $start;
+
+        $this->assertCount(20000, $paragraphs);
+        $this->assertSame(['#111111#111111#111111#111111 '], array_values($colors));
+        $this->assertSame([], (fn (): array => $this->customPropertyCache)->call($parser));
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('%.2f s', $elapsed));
+        $this->assertLessThan(24 * 1048576, memory_get_peak_usage() - $before, sprintf('peak grew by %.1f MB', (memory_get_peak_usage() - $before) / 1048576));
+    }
+
+    /** @return array<string, array{0: string}> about 200 KB of @property rules */
+    public static function hostileRegistrations(): array
+    {
+        return [
+            'many names' => [implode('', array_map(fn (int $i): string => "@property --p$i{syntax:\"*\";inherits:false;initial-value:$i}", range(1, 3300)))],
+            'one name' => [str_repeat('@property --p{syntax:"<color>";inherits:false;initial-value:#222}', 3100)],
+            'a long syntax' => ['@property --p{syntax:"'.str_repeat('<length>|', 22000).'";inherits:false;initial-value:0}'],
+            'a long initial value' => ['@property --p{syntax:"*";inherits:false;initial-value:'.str_repeat('a ', 100000).'}'],
+            'many descriptors' => ['@property --p{'.str_repeat('inherits:false;', 13000).'}'],
+            'nested blocks' => ['@property --p{'.str_repeat('{', 100000).str_repeat('}', 100000).'}'],
+            'unclosed blocks' => [str_repeat('@property --p{', 14000)],
+            'unclosed strings' => [str_repeat('@property --p{syntax:"', 9000)],
+        ];
+    }
+
+    #[Group('performance')]
+    #[DataProvider('hostileRegistrations')]
+    public function test_a_flood_of_registrations_stays_within_the_time_budget(string $css): void
+    {
+        $this->assertLessThan(250 * 1024, strlen($css));
+        [$parser, $document] = $this->parsed('p{color:#111}'.$css, str_repeat('<p style="color:var(--p,#111)">x</p>', 1000).'<p id="t">x</p>');
+
+        $start = microtime(true);
+        $colors = $parser->parse($document)->resolveColors($this->target($document));
+
+        foreach ($document->query('//p') as $paragraph) {
+            $parser->resolveColors($paragraph);
+        }
+
+        $elapsed = microtime(true) - $start;
+        $this->assertSame('#111111', $colors['foreground']->toHex());
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('%.2f s', $elapsed));
+    }
+
     public function test_inherited_custom_properties_are_shared_through_owners(): void
     {
         $css = '*{--x:#777} div,p{--x:inherit} .b{--x:#123}';
