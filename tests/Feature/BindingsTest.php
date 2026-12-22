@@ -161,6 +161,24 @@ class BindingsTest extends TestCase
         $this->assertFinding($this->violations('<div><label for="q">Search</label><input type="search" :id="q"></div>'), 'forms.control_missing_label', 'input');
     }
 
+    // A label that binds `for` may name any control it wraps (D6): none of them is reported.
+    public function test_a_wrapping_label_that_binds_for_exempts_the_controls_it_wraps(): void
+    {
+        $label = '<div x-data="{}"><label :for="id">Period <input type="text" name="from"><input type="text" name="to"></label></div>';
+
+        $this->assertNoFinding($this->violations($label), ['forms.control_missing_label']);
+        $this->assertNoFinding($this->violations('<div x-data="{}"><label for="q">Search <input type="search" :id="q"></label></div>'), ['forms.control_missing_label']);
+    }
+
+    // The browser gives the bound text of a wrapping label to its labeled control only (D6).
+    public function test_bound_content_of_a_wrapping_label_names_its_labeled_control_only(): void
+    {
+        $violations = $this->violations('<div><label><span x-text="t"></span><input type="text" id="a"><input type="text" id="b"></label></div>');
+
+        $this->assertFinding($violations, 'forms.control_missing_label', 'input#b');
+        $this->assertSame(1, count(array_filter($violations, fn (Violation $violation) => $violation->key === 'forms.control_missing_label')));
+    }
+
     public function test_static_values_next_to_a_binding_are_still_judged(): void
     {
         $violations = $this->violations('<div><a href="/x" :title="t">here</a><h2 :title="t">Hi</h2><img src="a.png" alt="image" :title="t"></div>');

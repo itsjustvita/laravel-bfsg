@@ -324,7 +324,7 @@
         "authored": ""
     },
     "corpus:6 /html[1]/body[1]/label[1]/select[1]": {
-        "of": "Name tail",
+        "of": "",
         "authored": ""
     },
     "corpus:6 /html[1]/body[1]/label[1]/select[1]/option[1]": {
@@ -348,7 +348,7 @@
         "authored": ""
     },
     "corpus:6 /html[1]/body[1]/label[2]/input[1]": {
-        "of": "Pre Btn text",
+        "of": "",
         "authored": ""
     },
     "corpus:7 /html[1]": {

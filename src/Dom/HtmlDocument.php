@@ -65,6 +65,15 @@ final class HtmlDocument
     /** @var array<string, list<DOMElement>>|null */
     private ?array $labelsByFor = null;
 
+    /** @var array<int, array{0: DOMElement, 1: ?DOMElement, 2: bool}>|null label object id => [the label, its first labelable descendant, whether it binds `for` in server HTML]; both elements are kept, so no object id can be reused while the entry lives */
+    private ?array $labels = null;
+
+    /** @var array<string, DOMElement>|null id => the first element with it outside template and noscript content; built when a label points at an id that occurs more than once */
+    private ?array $labelTargets = null;
+
+    /** @var array<string, array<int, array{0: DOMElement, 1: mixed}>> what is read => label object id => [the label, the reading] (oncePerLabel()) */
+    private array $labelReadings = [];
+
     /** @var array<string, ?DOMElement>|null scope key => the scope holding a label that binds `for` (kept, so its object id stays unique) */
     private ?array $labelBindingForScopes = null;
 
@@ -276,6 +285,160 @@ final class HtmlDocument
         }
 
         return $this->labelsByFor[$id] ?? [];
+    }
+
+    /**
+     * The labels that name $control. A label names exactly one control: with a `for` attribute the element with that id
+     * (labelTarget(); no control when the id is missing, `for` is empty or that element is not labelable), without one its
+     * first labelable descendant. In a document that is not rendered the target of a wrapping label is unknown when it
+     * binds `for`, or when its static `for` finds no element and $control binds id: it then counts for every input,
+     * select and textarea it wraps, and for another control when that is its first. `for` holds the other labels that point
+     * at $control, in document order, `wrapping` the labels around it from the inside out, each with false
+     * when its target is unknown and $control is not the first one it wraps: such a label may count for many controls. A
+     * lookup walks the ancestors of $control only.
+     *
+     * @internal used by AccessibleName and FormAnalyzer, not part of the public API
+     *
+     * @return array{for: list<DOMElement>, wrapping: list<array{0: DOMElement, 1: bool}>}
+     */
+    public function labelsOf(DOMElement $control): array
+    {
+        $this->buildLabels();
+
+        if ($this->labels === [] || ! Element::isLabelable($control)) {
+            return ['for' => [], 'wrapping' => []];
+        }
+
+        $wrapping = [];
+
+        for ($node = $control->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+            // The labels are kept, so the object id of another element is never one of their keys.
+            $key = spl_object_id($node);
+            $own = isset($this->labels[$key]) ? $this->labelNames($this->labels[$key], $control) : null;
+
+            if ($own !== null) {
+                $wrapping[$key] = [$node, $own];
+            }
+        }
+
+        $id = $control->getAttribute('id');
+        $for = $id !== '' && $this->labelTarget($id) === $control ? $this->labelsFor($id) : [];
+
+        return [
+            'for' => array_values(array_filter($for, fn (DOMElement $label): bool => ! isset($wrapping[spl_object_id($label)]))),
+            'wrapping' => array_values($wrapping),
+        ];
+    }
+
+    /**
+     * $read(), asked once per $label and $what and kept for the document: a label whose target is unknown (labelsOf()) may
+     * count for every control it wraps, and one reading serves them all.
+     *
+     * @internal used by AccessibleName, not part of the public API
+     *
+     * @template T
+     *
+     * @param  callable(): T  $read
+     * @return T
+     */
+    public function oncePerLabel(DOMElement $label, string $what, callable $read): mixed
+    {
+        return ($this->labelReadings[$what][spl_object_id($label)] ??= [$label, $read()])[1];
+    }
+
+    /**
+     * Whether a label around $control names it (labelsOf()): null when it does not; else true for its labeled control and,
+     * when the target is unknown, for the first control it wraps, false for the others an unknown target may be.
+     *
+     * @param  array{0: DOMElement, 1: ?DOMElement, 2: bool}  $entry  the label's entry in $labels
+     */
+    private function labelNames(array $entry, DOMElement $control): ?bool
+    {
+        [$label, $first, $bindsFor] = $entry;
+
+        $labeled = $first;
+        $unknown = $bindsFor;
+
+        if (! $bindsFor && $label->hasAttribute('for')) {
+            $id = $label->getAttribute('for');
+            $labeled = $this->labelTarget($id);
+            $unknown = $labeled === null && $id !== '' && ! $this->rendered && Element::binds($control, 'id');
+        }
+
+        return match (true) {
+            $labeled === $control, $unknown && $first === $control => true,
+            $unknown && in_array(Element::tag($control), ['input', 'select', 'textarea'], true) => false,
+            default => null,
+        };
+    }
+
+    /**
+     * Every label with its first labelable descendant in tree order: one pass over the controls inside labels, each of
+     * which walks up to the first label that has its control (the labels around that one have theirs too). Template and
+     * noscript content is not in the browser's DOM, so nothing in it is a descendant of a label around it.
+     */
+    private function buildLabels(): void
+    {
+        if ($this->labels !== null) {
+            return;
+        }
+
+        $this->labels = [];
+
+        foreach ($this->query('//label') as $label) {
+            $this->labels[spl_object_id($label)] = [$label, null, ! $this->rendered && Element::binds($label, 'for')];
+        }
+
+        if ($this->labels === []) {
+            return;
+        }
+
+        foreach ($this->query('//*[(self::button or self::input or self::meter or self::output or self::progress or self::select or self::textarea) and ancestor::label]') as $control) {
+            if (! Element::isLabelable($control)) {
+                continue;
+            }
+
+            for ($node = $control->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+                $key = spl_object_id($node);
+
+                if (! isset($this->labels[$key])) {
+                    if (in_array(Element::tag($node), ['template', 'noscript'], true)) {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if ($this->labels[$key][1] !== null) {
+                    break;
+                }
+
+                $this->labels[$key][1] = $control;
+            }
+        }
+    }
+
+    /**
+     * The element a label's `for` points at: the first one with exactly that id. Template and noscript content is not in
+     * the browser's DOM, so an element there counts only when the id occurs nowhere else.
+     */
+    private function labelTarget(string $id): ?DOMElement
+    {
+        $first = $this->elementsById()[$id] ?? null;
+
+        if (! isset($this->duplicateIds[$id])) {
+            return $first;
+        }
+
+        if ($this->labelTargets === null) {
+            $this->labelTargets = [];
+
+            foreach ($this->query('//*[@id and not(ancestor::template) and not(ancestor::noscript)]') as $element) {
+                $this->labelTargets[$element->getAttribute('id')] ??= $element;
+            }
+        }
+
+        return $this->labelTargets[$id] ?? $first;
     }
 
     /**
@@ -969,6 +1132,9 @@ final class HtmlDocument
         $this->byId = null;
         $this->duplicateIds = [];
         $this->labelsByFor = null;
+        $this->labels = null;
+        $this->labelTargets = null;
+        $this->labelReadings = [];
         $this->labelBindingForScopes = null;
         $this->siblingIndexes = [];
         $this->fluxNames = null;

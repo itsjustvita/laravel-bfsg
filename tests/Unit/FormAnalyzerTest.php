@@ -185,6 +185,49 @@ class FormAnalyzerTest extends AnalyzerTestCase
         ));
     }
 
+    // The labeled control (D6) controls: they pass before and after the change.
+    public function test_controls_labelled_by_their_own_label_are_not_missing_one(): void
+    {
+        $html = '<form><label>One <input name="one"></label><label for="two">Two <input name="two" id="two"></label>'
+            .'<label><input type="checkbox" name="three"> Three</label><label :for="id">Four <input name="four"><input name="five"></label></form>';
+
+        $this->assertSame([], $this->unlabelled($this->analyze($html)));
+    }
+
+    /** @return array<string, array{0: string, 1: list<string>}> markup and the names of the unlabelled controls: the table of D6 */
+    public static function wrappingLabels(): array
+    {
+        return [
+            'two controls' => ['<label>Name <input name="a"><input name="b"></label>', ['b']],
+            'for another control' => ['<label for="b">Name <input name="a"></label><input name="b" id="b">', ['a']],
+            'for the second control' => ['<label for="b">Name <input name="a"><input name="b" id="b"></label>', ['a']],
+            'for a missing id' => ['<label for="zz">Name <input name="a"></label>', ['a']],
+            'an empty for' => ['<label for="">Name <input name="a"></label>', ['a']],
+            'a hidden input first' => ['<label>Name <input type="hidden" name="h"><input name="a"></label>', []],
+            'a custom element first' => ['<label>Name <my-x></my-x><input name="a"></label>', []],
+            'a button first' => ['<label>Name <button>Go</button><input name="a"></label>', ['a']],
+            'nested labels' => ['<label>Outer <label>Inner <input name="a"></label></label>', []],
+        ];
+    }
+
+    /** @param  list<string>  $unlabelled */
+    #[DataProvider('wrappingLabels')]
+    public function test_a_wrapping_label_labels_only_its_labeled_control(string $html, array $unlabelled): void
+    {
+        $this->assertSame($unlabelled, $this->unlabelled($this->analyze('<form>'.$html.'</form>')));
+    }
+
+    // The required marker of a label belongs to its labeled control as well.
+    public function test_a_wrapping_label_indicates_required_only_for_its_labeled_control(): void
+    {
+        $html = '<form><label>Name <span aria-hidden="true">*</span> <input name="a" required><input name="b" aria-label="Second" required></label>'
+            .'<label>Outer * <label for="z">Inner <input name="c" required></label></label></form>';
+
+        $violations = array_values(array_filter($this->analyze($html), fn (Violation $violation) => $violation->key === 'forms.required_not_indicated'));
+
+        $this->assertSame(['b'], array_map(fn (Violation $violation) => $violation->params['name'], $violations));
+    }
+
     // Flux (finding A2, D3) controls: they pass before and after the change.
 
     public function test_second_control_in_a_flux_field_gets_no_name_from_the_label(): void

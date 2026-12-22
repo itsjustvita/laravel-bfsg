@@ -131,34 +131,33 @@ class FormAnalyzer extends BaseAnalyzer
     }
 
     /**
-     * The required state is visible when the control's name, its label texts (including aria-hidden
-     * asterisks), its description, or a legend/description of its form mentions it.
+     * The required state is visible when the control's name, the texts of the labels that name it (including
+     * aria-hidden asterisks), its description, or a legend/description of its form mentions it.
      */
     protected function requiredIsIndicated(DOMElement $control, string $name): bool
     {
-        $texts = [$name];
-        $id = trim($control->getAttribute('id'));
+        $labels = $this->document->labelsOf($control);
 
-        if ($id !== '') {
-            foreach ($this->document->labelsFor($id) as $label) {
-                $texts[] = Element::text($label);
+        // One label at a time: labels around each other repeat the same text.
+        foreach ([...$labels['for'], ...array_column($labels['wrapping'], 0)] as $label) {
+            if ($this->mentionsRequired(Element::text($label))) {
+                return true;
             }
         }
 
-        $wrapping = Element::closest($control, 'label');
-        $texts[] = $wrapping === null ? '' : Element::text($wrapping);
-        $texts[] = $this->referencedText($control, 'aria-describedby');
-
         $form = Element::closest($control, 'form');
 
-        if ($form !== null) {
-            $texts[] = $this->formText($form);
-        }
+        return $this->mentionsRequired($name)
+            || $this->mentionsRequired($this->referencedText($control, 'aria-describedby'))
+            || ($form !== null && $this->mentionsRequired($this->formText($form)));
+    }
 
-        $haystack = Text::lower(implode(' ', $texts));
+    private function mentionsRequired(string $text): bool
+    {
+        $text = Text::lower($text);
 
         foreach (self::REQUIRED_MARKERS as $marker) {
-            if (str_contains($haystack, $marker)) {
+            if (str_contains($text, $marker)) {
                 return true;
             }
         }

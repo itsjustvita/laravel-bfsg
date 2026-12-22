@@ -202,7 +202,7 @@ final class AccessibleName
             case 'output':
             case 'progress':
                 // HTML-AAM: the label element comes before the subtree.
-                return self::fromLabel($element, $document, true) ?: self::content($element, false);
+                return self::fromLabel($element, $document) ?: self::content($element, false);
 
             case 'svg':
                 return self::childText($element, 'title');
@@ -250,7 +250,7 @@ final class AccessibleName
             case 'meter':
             case 'output':
             case 'progress':
-                return self::labelIsDynamic($element, $document, true) || self::contentIsDynamic($element, false);
+                return self::labelIsDynamic($element, $document) || self::contentIsDynamic($element, false);
 
             case 'svg':
                 return self::childIsDynamic($element, 'title');
@@ -271,29 +271,44 @@ final class AccessibleName
 
     /**
      * fromLabel() with bindings: the control binds id while a label that binds `for` and could name it sits in its scope,
-     * or a label that names it (by a static `for` or by wrapping) has bound content.
+     * or a label that names it (HtmlDocument::labelsOf()) has bound content. The labels are read as in fromLabel().
      */
-    private static function labelIsDynamic(DOMElement $control, HtmlDocument $document, bool $firstLabelableOnly = false): bool
+    private static function labelIsDynamic(DOMElement $control, HtmlDocument $document): bool
     {
         if (Element::binds($control, 'id') && $document->scopeHasLabelBindingFor($control, self::labelCanName(...))) {
             return true;
         }
 
-        $id = trim($control->getAttribute('id'));
+        $labels = $document->labelsOf($control);
 
-        if ($id !== '') {
-            foreach ($document->labelsFor($id) as $label) {
-                if (self::contentIsDynamic($label, false, $control)) {
-                    return true;
-                }
+        foreach ($labels['for'] as $label) {
+            if (self::contentIsDynamic($label, false, $control)) {
+                return true;
             }
         }
 
-        $ancestor = Element::closest($control, 'label');
+        if ($labels['wrapping'] === []) {
+            return false;
+        }
 
-        return $ancestor !== null
-            && (! $firstLabelableOnly || self::firstLabelable($ancestor) === $control)
-            && self::contentIsDynamic($ancestor, false, $control);
+        $bound = self::contentIsDynamic($control, false);
+        $empty = null;
+
+        foreach ($labels['wrapping'] as [$label]) {
+            $read = fn (): bool => self::contentIsDynamic($label, false, $empty ?? $control);
+
+            // Controls that add no bound content share one reading; the others are bound content for each other, so only
+            // the first of them needs a reading without itself.
+            if ($bound
+                ? $document->oncePerLabel($label, 'bound control', fn (): DOMElement => $control) !== $control || $read()
+                : $document->oncePerLabel($label, 'bound', $read)) {
+                return true;
+            }
+
+            $empty = Element::binds($label, 'aria-label') ? null : $label;
+        }
+
+        return false;
     }
 
     /**
@@ -310,7 +325,7 @@ final class AccessibleName
     /** In a label walk (labelCanName()): a nested label, or a wrapped control that binds id, is not read. */
     private static function endsLabelWalk(DOMElement $element): bool
     {
-        return Element::tag($element) === 'label' || (self::isLabelable($element) && Element::binds($element, 'id'));
+        return Element::tag($element) === 'label' || (Element::isLabelable($element) && Element::binds($element, 'id'));
     }
 
     /**
@@ -418,64 +433,48 @@ final class AccessibleName
         };
     }
 
-    private static function fromLabel(DOMElement $element, HtmlDocument $document, bool $firstLabelableOnly = false): string
+    /**
+     * The text of the first label that names the control and has any (HtmlDocument::labelsOf()): the labels that point at
+     * it, then those around it from the inside out, without the control itself. A label that may count for many controls
+     * is read once for all of them: its whole text is the name, unless that is only what the control adds to it. An inner
+     * label without text ($empty) is not read again as part of the next one, unless its aria-label is text there, so the
+     * labels around a control cost one walk together.
+     */
+    private static function fromLabel(DOMElement $control, HtmlDocument $document): string
     {
-        $id = trim($element->getAttribute('id'));
+        $labels = $document->labelsOf($control);
 
-        if ($id !== '') {
-            foreach ($document->labelsFor($id) as $label) {
-                $name = self::content($label, false, $element);
+        foreach ($labels['for'] as $label) {
+            $name = self::content($label, false, $control);
 
-                if ($name !== '') {
-                    return $name;
-                }
+            if ($name !== '') {
+                return $name;
             }
         }
 
-        $ancestor = Element::closest($element, 'label');
-
-        if ($ancestor === null || ($firstLabelableOnly && self::firstLabelable($ancestor) !== $element)) {
+        if ($labels['wrapping'] === []) {
             return '';
         }
 
-        return self::content($ancestor, false, $element);
-    }
+        $own = Text::normalize($control->getAttribute('aria-label')) ?: self::content($control, false);
+        $empty = null;
 
-    /** The labeled control of a wrapping label: its first labelable descendant in tree order (iterative, no recursion). */
-    private static function firstLabelable(DOMElement $label): ?DOMElement
-    {
-        $stack = [];
+        foreach ($labels['wrapping'] as [$label, $alone]) {
+            if ($alone) {
+                $name = self::content($label, false, $empty ?? $control);
+            } else {
+                $text = $document->oncePerLabel($label, 'text', fn (): string => self::content($label, false, $own === '' ? $empty : null));
+                $name = $text === $own ? '' : $text;
+            }
 
-        for ($child = $label->lastChild; $child !== null; $child = $child->previousSibling) {
-            $stack[] = $child;
+            if ($name !== '') {
+                return $name;
+            }
+
+            $empty = ($alone || $own === '') && Text::normalize($label->getAttribute('aria-label')) === '' ? $label : null;
         }
 
-        while ($stack !== []) {
-            $node = array_pop($stack);
-
-            if (! $node instanceof DOMElement) {
-                continue;
-            }
-
-            if (self::isLabelable($node)) {
-                return $node;
-            }
-
-            for ($child = $node->lastChild; $child !== null; $child = $child->previousSibling) {
-                $stack[] = $child;
-            }
-        }
-
-        return null;
-    }
-
-    /** Labelable in the sense of fromLabel(): button, meter, output, progress, select, textarea, a non-hidden input. */
-    private static function isLabelable(DOMElement $element): bool
-    {
-        $tag = Element::tag($element);
-
-        return in_array($tag, ['button', 'meter', 'output', 'progress', 'select', 'textarea'], true)
-            || ($tag === 'input' && Element::enumAttr($element, 'type') !== 'hidden');
+        return '';
     }
 
     /**

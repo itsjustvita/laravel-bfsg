@@ -5,6 +5,7 @@ namespace ItsJustVita\LaravelBfsg\Tests\Unit\Dom;
 use ItsJustVita\LaravelBfsg\Dom\AccessibleName;
 use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
 use ItsJustVita\LaravelBfsg\Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class AccessibleNameTest extends TestCase
 {
@@ -109,6 +110,114 @@ class AccessibleNameTest extends TestCase
     {
         $this->assertSame('Subscribe', $this->nameOf('<label>Email <input id="i"> <button data-t id="b">Subscribe</button></label>'));
         $this->assertSame('Notifications', $this->nameOf('<label><button data-t role="switch"></button> Notifications</label>'));
+    }
+
+    // The labeled control of a wrapping label (D6). These pass before and after the change.
+    public function test_a_wrapping_label_still_names_its_labeled_control(): void
+    {
+        $this->assertSame('Name', $this->nameOf('<label>Name <input data-t></label>'));
+        $this->assertSame('Name', $this->nameOf('<label for="a">Name <input data-t id="a"></label>'), 'for is the id of the wrapped control');
+        $this->assertSame('I agree', $this->nameOf('<label><input data-t type="checkbox"> I agree</label>'), 'text after the control');
+        $this->assertSame('Name', $this->nameOf('<label>Name <input type="hidden" name="n"><input data-t></label>'), 'a hidden input is not labelable');
+        $this->assertSame('Name', $this->nameOf('<label>Name <my-x></my-x><input data-t></label>'), 'an unknown element is not labelable');
+        $this->assertSame('Ext', $this->nameOf('<label>Wrap <input data-t id="a"></label><label for="a">Ext</label>'), 'a label for comes before the wrapping one');
+        $this->assertSame('One', $this->nameOf('<label for="a">One</label><input data-t id="a"><label for="a">Two</label>'));
+    }
+
+    // Template and noscript content is not in the browser's DOM: it neither takes a label nor owns an id.
+    public function test_a_control_or_an_id_in_a_template_does_not_take_the_label(): void
+    {
+        $this->assertSame('Name', $this->nameOf('<label>Name <template x-if="a"><input></template><input data-t></label>'));
+        $this->assertSame('Name', $this->nameOf('<label>Name <noscript><input></noscript><input data-t></label>'));
+        $this->assertSame('Search', $this->nameOf('<template x-if="mobile"><input id="q"></template><label for="q">Search</label><input data-t id="q">'));
+    }
+
+    // Server HTML: a bound `for` (or a bound id that no static `for` target contradicts) leaves the target unknown.
+    public function test_a_wrapped_control_keeps_its_name_when_the_target_of_the_label_is_unknown(): void
+    {
+        $this->assertSame('Name', $this->nameOf('<label :for="x">Name <input data-t></label>'));
+        $this->assertSame('Name', $this->nameOf('<label x-bind:for="x">Name <input><input data-t></label>'), 'not the first control');
+        $this->assertSame('Name A', $this->nameOf('<label v-bind:for="x">Name <select><option>A</option></select><textarea data-t></textarea></label>'));
+        $this->assertSame('Name', $this->nameOf('<label for="a" :for="x">Name <input><input data-t></label>'), 'next to a static one');
+        $this->assertSame('Name', $this->nameOf('<label x-bind="attributes">Name <input><input data-t></label>'), 'a spread binding');
+        $this->assertSame('Name', $this->nameOf('<label :for="x">Name <button data-t>Go</button></label>'), 'without the content of the control');
+        $this->assertSame('Name', $this->nameOf('<label :for="x">Name <select data-t><option>A</option></select></label>'));
+        $this->assertSame('', $this->nameOf('<label :for="x"><input><select data-t><option>A</option></select></label>'), 'the label has no other text');
+        $this->assertSame('A B', $this->nameOf('<label :for="x"><select><option>A</option></select><input><textarea data-t></textarea><select><option>B</option></select></label>'));
+        $this->assertSame('', $this->nameOf('<label :for="x">Name <input><button data-t></button></label>'), 'a button only as the first control');
+        $this->assertSame('Name', $this->nameOf('<label for="q">Name <input data-t :id="q"></label>'), 'the control binds id');
+    }
+
+    /** @return array<string, array{0: string, 1: list<string>}> markup and the ids of the controls it names (the table of D6 and its corner cases) */
+    public static function labeledControls(): array
+    {
+        return [
+            'two controls' => ['<label>Name <input id="a"><input id="b"></label>', ['a']],
+            'for another control' => ['<label for="b">Name <input id="a"></label><input id="b">', ['b']],
+            'for the second control' => ['<label for="b">Name <input id="a"><input id="b"></label>', ['b']],
+            'for a missing id' => ['<label for="zz">Name <input id="a"></label>', []],
+            'an empty for' => ['<label for="">Name <input id="a"></label>', []],
+            'a button first' => ['<label>Name <button id="g">Go</button><input id="a"></label>', ['g']],
+            'select and textarea' => ['<label>Name <select id="a"></select><textarea id="b"></textarea></label>', ['a']],
+            'nested labels' => ['<label>Outer <label>Inner <input id="a"></label><input id="b"></label>', ['a']],
+            'an empty label in a label' => ['<label>Outer <label><input id="a"></label></label>', ['a']],
+            'a label in a label that names another control' => ['<label>Outer <label for="b">Inner <input id="a"></label></label><input id="b">', ['a', 'b']],
+            'for an element that takes no label' => ['<div id="a"></div><label for="a">Name <input id="b"></label>', []],
+            'the first element with the id' => ['<label for="a">Name</label><input id="a"><input id="a">', ['a']],
+            'an id that a div has first' => ['<div id="a"></div><label for="a">Name</label><input id="a">', []],
+            'for is compared exactly' => ['<label for="a">Name</label><input id=" a">', []],
+            'for with the same blank' => ['<label for=" a">Name</label><input id=" a">', [' a']],
+        ];
+    }
+
+    /** @param  list<string>  $named */
+    #[DataProvider('labeledControls')]
+    public function test_a_label_names_only_its_labeled_control(string $html, array $named): void
+    {
+        $document = HtmlDocument::fromHtml('<html><body>'.$html.'</body></html>');
+        $actual = [];
+
+        foreach ($document->query('//input|//select|//textarea|//button') as $control) {
+            if (! in_array(AccessibleName::of($control, $document), ['', 'Go'], true)) {
+                $actual[] = $control->getAttribute('id');
+            }
+        }
+
+        $this->assertSame($named, $actual);
+    }
+
+    public function test_the_text_of_the_labeled_control_is_not_part_of_its_name(): void
+    {
+        $this->assertSame('Name', $this->nameOf('<label>Name <button data-t>Go</button><input></label>'));
+        $this->assertSame('Outer Inner', $this->nameOf('<label>Outer <label for="b">Inner <select data-t><option>A</option></select></label></label><input id="b">'), 'the outer label names it, the inner one is part of its text');
+        $this->assertSame('', $this->nameOf('<label><label><select data-t><option>A</option></select></label></label>'));
+        $this->assertSame('Aria', $this->nameOf('<label><label aria-label="Aria"><input data-t></label></label>'), 'the aria-label of an inner label is text of the outer one');
+    }
+
+    // In a rendered document the bindings are evaluated: only the static `for` counts.
+    public function test_a_rendered_label_names_by_its_static_for(): void
+    {
+        $name = function (string $html): string {
+            $document = HtmlDocument::fromHtml('<html><body>'.$html.'</body></html>', ['rendered' => true]);
+
+            return AccessibleName::of($document->query('//*[@data-t]')[0], $document);
+        };
+
+        $this->assertSame('Name', $name('<label :for="x" for="b">Name <input><input data-t id="b"></label>'));
+        $this->assertSame('', $name('<label :for="x" for="b">Name <input data-t><input id="b"></label>'));
+        $this->assertSame('', $name('<label for="q">Name <input data-t :id="q"></label>'));
+    }
+
+    public function test_the_labeled_controls_are_found_again_after_elements_are_removed(): void
+    {
+        $document = HtmlDocument::fromHtml('<html><body><label>Name <input class="gone" id="a"><input id="b"></label></body></html>');
+        $second = $document->elementsById()['b'];
+
+        $this->assertSame('', AccessibleName::of($second, $document));
+
+        $document->removeMatching(['.gone']);
+
+        $this->assertSame('Name', AccessibleName::of($second, $document));
     }
 
     public function test_labelledby_uses_the_referenced_elements_aria_label(): void
@@ -270,6 +379,16 @@ class AccessibleNameTest extends TestCase
         $this->assertFalse($this->dynamic('<span id="n" x-text="t"></span><input data-t aria-labelledby="m">'), 'another id');
         $this->assertFalse($this->dynamic('<label><span x-text="t"></span><input type="text"><button data-t></button></label>'), 'the label names its first control only');
         $this->assertFalse($this->dynamic('<label for="a"><span aria-hidden="true" x-text="t"></span></label><input data-t id="a">'), 'hidden label content');
+        // Only the labeled control is named (D6), whatever its type.
+        $this->assertFalse($this->dynamic('<label><span x-text="t"></span><input type="text"><input data-t></label>'), 'the second input');
+        $this->assertFalse($this->dynamic('<label for="b"><span x-text="t"></span><input data-t></label><input id="b">'), 'for names another control');
+        $this->assertFalse($this->dynamic('<label for="zz"><span x-text="t"></span><input data-t></label>'), 'for names nothing');
+        $this->assertTrue($this->dynamic('<label :for="b"><span x-text="t"></span><input><input data-t></label>'), 'the target is unknown');
+        $this->assertTrue($this->dynamic('<label><span x-text="t"></span><label><input data-t></label></label>'), 'an outer label');
+        $options = '<template x-for="o in options"><option x-text="o"></option></template>';
+        $this->assertFalse($this->dynamic('<label :for="b"><input><select data-t>'.$options.'</select></label>'), 'only the control itself has bound content');
+        $this->assertTrue($this->dynamic('<label :for="b"><select>'.$options.'</select><select data-t>'.$options.'</select></label>'), 'another control has bound content');
+        $this->assertTrue($this->dynamic('<label><label :aria-label="t"><input data-t></label></label>'), 'the bound aria-label of an inner label is text of the outer one');
     }
 
     public function test_authored_dynamic_ignores_content_and_native_sources(): void

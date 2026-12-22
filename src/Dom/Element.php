@@ -15,6 +15,9 @@ final class Element
 
     private const INTERACTIVE_TAGS = ['button', 'select', 'textarea', 'summary', 'iframe'];
 
+    /** Elements a label can name, besides input (isLabelable()). */
+    private const LABELABLE_TAGS = ['button', 'meter', 'output', 'progress', 'select', 'textarea'];
+
     /** Prefixes of an attribute binding: Alpine's shorthand (Vue's too) and the long forms of Alpine and Vue. */
     private const BINDING_PREFIXES = [':', 'x-bind:', 'v-bind:'];
 
@@ -289,6 +292,19 @@ final class Element
             $tag === 'audio', $tag === 'video' => $element->hasAttribute('controls'),
             default => $element->hasAttribute('contenteditable') && self::enumAttr($element, 'contenteditable') !== 'false',
         };
+    }
+
+    /**
+     * Labelable (HTML): a button, meter, output, progress, select or textarea, or an input that is not hidden. Unknown
+     * elements count as not labelable: whether a custom element is form-associated is not in the markup.
+     *
+     * @internal shared by AccessibleName and HtmlDocument, not part of the public API
+     */
+    public static function isLabelable(DOMElement $element): bool
+    {
+        $tag = self::tag($element);
+
+        return in_array($tag, self::LABELABLE_TAGS, true) || ($tag === 'input' && self::enumAttr($element, 'type') !== 'hidden');
     }
 
     /** Reachable by Tab: natively interactive or tabindex >= 0, not disabled, not hidden, inert or inside a template. */

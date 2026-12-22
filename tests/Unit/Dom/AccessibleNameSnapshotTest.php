@@ -15,7 +15,8 @@ use ReflectionMethod;
 /**
  * The name walks are linear in the subtree (fix round 2 of task 1): names must stay byte-identical. The snapshot holds
  * of() and authored() of every element of the corpus and of tests/Fixtures/*.html, recorded with the code before the
- * change (at c34c41d); the differential test compares the walk with a verbatim copy of content() as it was then.
+ * change (at c34c41d); the differential test compares the walk with a verbatim copy of content() as it was then. Two
+ * entries of corpus:6 were changed in 3.3: the second control in each label has no name, a label names its first one only.
  */
 class AccessibleNameSnapshotTest extends TestCase
 {
