@@ -131,16 +131,18 @@ class FormAnalyzer extends BaseAnalyzer
     }
 
     /**
-     * The required state is visible when the control's name, the texts of the labels that name it (including
-     * aria-hidden asterisks), its description, or a legend/description of its form mentions it.
+     * The required state is visible when the control's name, the texts of the labels that name it and of the closest
+     * label around it (including aria-hidden asterisks), its description, or a legend/description of its form mentions
+     * it. The closest label counts whichever control it names: its marker is a visual hint, not a name.
      */
     protected function requiredIsIndicated(DOMElement $control, string $name): bool
     {
         $labels = $this->document->labelsOf($control);
+        $closest = Element::closest($control, 'label');
 
         // One label at a time: labels around each other repeat the same text.
-        foreach ([...$labels['for'], ...array_column($labels['wrapping'], 0)] as $label) {
-            if ($this->mentionsRequired(Element::text($label))) {
+        foreach ([...($closest === null ? [] : [$closest]), ...$labels['for'], ...array_column($labels['wrapping'], 0)] as $label) {
+            if ($this->document->oncePerLabel($label, 'required', fn (): bool => $this->mentionsRequired(Element::text($label)))) {
                 return true;
             }
         }

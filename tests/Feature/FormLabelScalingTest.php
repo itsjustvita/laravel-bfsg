@@ -50,6 +50,7 @@ class FormLabelScalingTest extends TestCase
             '3 000 inputs in a label' => ['<label>Name '.str_repeat('<input type="text">', 3000).'</label>', ['forms.control_missing_label' => 2999]],
             '3 000 inputs in a label that binds for' => ['<label :for="id">Name '.str_repeat('<input type="text">', 3000).'</label>', []],
             '3 000 inputs in an empty label that binds for' => ['<label :for="id">'.str_repeat('<input type="text">', 3000).'</label>', ['forms.control_missing_label' => 3000]],
+            '3 000 required inputs in a label' => ['<label>'.str_repeat('Name ', 20000).str_repeat('<input type="text" aria-label="A" required>', 3000).'</label>', ['forms.required_not_indicated' => 3000]],
             '3 000 selects in a label that binds for' => ['<label :for="id">Name '.str_repeat('<select><option>A</option></select>', 3000).'</label>', []],
             '3 000 inputs with one id and 3 000 labels for it' => [str_repeat('<label for="a"></label><input type="text" id="a">', 3000), ['forms.control_missing_label' => 3000]],
             // All labels name the one input: each element between them is read once, not once per label around it.

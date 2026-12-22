@@ -217,15 +217,18 @@ class FormAnalyzerTest extends AnalyzerTestCase
         $this->assertSame($unlabelled, $this->unlabelled($this->analyze('<form>'.$html.'</form>')));
     }
 
-    // The required marker of a label belongs to its labeled control as well.
-    public function test_a_wrapping_label_indicates_required_only_for_its_labeled_control(): void
+    // The marker in a label is a visual hint, not a name: it is next to every control the label wraps, as in 3.2.0.
+    public function test_the_marker_of_a_wrapping_label_indicates_required_for_every_control_in_it(): void
     {
-        $html = '<form><label>Name <span aria-hidden="true">*</span> <input name="a" required><input name="b" aria-label="Second" required></label>'
-            .'<label>Outer * <label for="z">Inner <input name="c" required></label></label></form>';
+        $html = '<form><label>Date * <input name="day" aria-label="Day" required><input name="month" aria-label="Month" required></label>'
+            .'<label for="z">Ort (Pflichtfeld) <input name="city" aria-label="Ort" required></label>'
+            .'<label>Outer * <label for="z">Inner <input name="nested" aria-label="Nested" required></label></label>'
+            .'<label>Period <input name="from" aria-label="From" required><input name="to" aria-label="To" required></label>'
+            .'<input name="alone" aria-label="Alone" required></form>';
 
         $violations = array_values(array_filter($this->analyze($html), fn (Violation $violation) => $violation->key === 'forms.required_not_indicated'));
 
-        $this->assertSame(['b'], array_map(fn (Violation $violation) => $violation->params['name'], $violations));
+        $this->assertSame(['from', 'to', 'alone'], array_map(fn (Violation $violation) => $violation->params['name'], $violations));
     }
 
     // Flux (finding A2, D3) controls: they pass before and after the change.

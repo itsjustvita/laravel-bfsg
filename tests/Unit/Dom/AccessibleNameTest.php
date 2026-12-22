@@ -148,6 +148,17 @@ class AccessibleNameTest extends TestCase
         $this->assertSame('Name', $this->nameOf('<label for="q">Name <input data-t :id="q"></label>'), 'the control binds id');
     }
 
+    // A label that binds `for` changes nothing against 3.2.0 for the controls in it: the closest label counts as it did.
+    public function test_a_label_that_binds_for_keeps_the_result_of_3_2(): void
+    {
+        $this->assertSame('', $this->nameOf('<label :for="x">Name <template x-if="edit"><input :id="x"></template><button data-t></button></label>'), 'a button behind a control in a template');
+        $this->assertSame('Name', $this->nameOf('<label for="a" :for="x">Name <input id="a"><button data-t id="a"></button></label>'), 'the static for is its id');
+        $this->assertSame('', $this->nameOf('<label :for="x">Outer <label><input data-t></label></label>'), 'the closest label is empty');
+        $this->assertSame('', $this->nameOf('<label :for="x">Outer <label><input><input data-t></label></label>'));
+        $this->assertSame('Inner', $this->nameOf('<label :for="x">Outer <label>Inner <input><input data-t></label></label>'), 'the outer label may name the second input');
+        $this->assertSame('Inner', $this->nameOf('<label :for="x">Outer <label for="zz">Inner <input data-t></label></label>'));
+    }
+
     /** @return array<string, array{0: string, 1: list<string>}> markup and the ids of the controls it names (the table of D6 and its corner cases) */
     public static function labeledControls(): array
     {
@@ -164,6 +175,8 @@ class AccessibleNameTest extends TestCase
             'a label in a label that names another control' => ['<label>Outer <label for="b">Inner <input id="a"></label></label><input id="b">', ['a', 'b']],
             'for an element that takes no label' => ['<div id="a"></div><label for="a">Name <input id="b"></label>', []],
             'the first element with the id' => ['<label for="a">Name</label><input id="a"><input id="a">', ['a']],
+            'a label that binds for in a label' => ['<label>Outer <label :for="x"><input id="a"></label></label>', ['a']],
+            'a second element with the id in a label that binds for' => ['<input id="a"><label for="a">Name</label><label :for="x"><input id="a"></label>', ['a']],
             'an id that a div has first' => ['<div id="a"></div><label for="a">Name</label><input id="a">', []],
             'for is compared exactly' => ['<label for="a">Name</label><input id=" a">', []],
             'for with the same blank' => ['<label for=" a">Name</label><input id=" a">', [' a']],
