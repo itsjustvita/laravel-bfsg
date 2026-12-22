@@ -1688,7 +1688,7 @@ class CssParserTest extends TestCase
         ];
     }
 
-    // Finding 1 of the review: these elements do not take the text colour of a dark page. The browser's own colour is only an estimate.
+    // These elements do not take the text colour of a dark page. The browser's own colour is only an estimate.
     #[DataProvider('ownColours')]
     public function test_elements_with_their_own_colours_are_uncertain_on_a_dark_page(string $element, string $foreground, string $background, bool $painted = true): void
     {
@@ -1725,16 +1725,32 @@ class CssParserTest extends TestCase
         }
     }
 
-    // Control: a light page is measured as before, with the colours of the parent.
-    public function test_elements_with_their_own_colours_are_unchanged_on_a_light_page(): void
+    /** @return array<string, array{0: string, 1: string, 2: ?string}> the same elements, their text colour and background (null: none) in Chromium 161 on a light page */
+    public static function ownLightColours(): array
     {
-        foreach ([...self::ownColours(), ['<dialog open id="t">x</dialog>'], ['<div popover id="t">x</div>']] as [$element]) {
-            foreach (['', 'html{color-scheme:light}', 'html{color-scheme:light dark}', '@media (prefers-color-scheme:dark){html{color-scheme:dark}}'] as $css) {
-                $page = fn (string $css): array => $this->pageColors("<html><head><style>$css</style></head><body><div>$element</div></body></html>");
+        $colours = ['link' => ['#0000ee', null], 'mark' => ['#000000', '#ffff00'], 'button' => ['#000000', '#efefef'], 'select' => ['#000000', '#efefef'], 'field' => ['#000000', '#ffffff']];
+        $elements = array_map(fn (array $row): string => $row[0], self::ownColours()) + ['dialog' => '<dialog open id="t">x</dialog>', 'popover' => '<div popover id="t">x</div>', 'button as a popover' => '<button popover id="t">x</button>'];
 
-                $this->assertSame(['#000000', '#ffffff', []], $page($css), "$element $css");
-                $this->assertSame(['#333333', '#eeeeee', []], $page($css.' body{color:#333;background:#eee}'), "$element $css");
-            }
+        return array_map(fn (string $element): array => [$element, ...$colours[match (true) {
+            str_starts_with($element, '<a') => 'link',
+            str_starts_with($element, '<mark') => 'mark',
+            str_starts_with($element, '<select') => 'select',
+            str_starts_with($element, '<button') && ! str_contains($element, 'popover') => 'button',
+            default => 'field',
+        }]], $elements);
+    }
+
+    // Browsers agree on these: they are definite, and nothing on the way to a passing result needs a notice.
+    #[DataProvider('ownLightColours')]
+    public function test_elements_with_their_own_colours_on_a_light_page(string $element, string $foreground, ?string $background): void
+    {
+        foreach (['', 'html{color-scheme:light}', 'html{color-scheme:light dark}', '@media (prefers-color-scheme:dark){html{color-scheme:dark}}'] as $css) {
+            $page = fn (string $css): array => $this->pageColors("<html><head><style>$css</style></head><body><div>$element</div></body></html>");
+            $own = 'a,button,select,textarea,input,dialog,[popover],mark';
+
+            $this->assertSame([$foreground, $background ?? '#ffffff', []], $page($css), $css);
+            $this->assertSame([$foreground, $background ?? '#222222', []], $page($css.' body{color:#eee;background:#222}'), $css);
+            $this->assertSame(['#eeeeee', '#222222', []], $page($css.' body{color:#eee;background:#222} '.$own.'{color:inherit;background:none}'), $css);
         }
     }
 
@@ -1746,8 +1762,8 @@ class CssParserTest extends TestCase
             $this->assertSame(['#ffffff', '#121212', []], $page($body), $body);
         }
 
-        $this->assertSame(['#000000', '#efefef', ['colour']], $page('<button id="t">x</button>', 'body{color-scheme:light}'), 'a light part of a dark page');
-        $this->assertSame(['#0000ee', '#121212', ['colour']], $page('<a href="#" id="t">x</a>', 'body{color-scheme:light}'));
+        $this->assertSame(['#000000', '#efefef', []], $page('<button id="t">x</button>', 'body{color-scheme:light}'), 'a light part of a dark page');
+        $this->assertSame(['#0000ee', '#121212', []], $page('<a href="#" id="t">x</a>', 'body{color-scheme:light}'));
         $this->assertSame(['colour'], $page('<button id="t">x</button>', 'button{color:#eee;background:revert}')[2], 'back to the colours of the browser');
         $this->assertSame(['colour'], $page('<button id="t">x</button>', 'button{color:#eee;background-color:revert-layer}')[2]);
         $this->assertContains('colour', $page('<button id="t">x</button>', 'body{background:#fff;color:#111} html:has(.x){color-scheme:light}')[2], 'the scheme is uncertain');

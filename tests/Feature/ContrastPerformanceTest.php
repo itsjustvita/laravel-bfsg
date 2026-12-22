@@ -426,6 +426,18 @@ class ContrastPerformanceTest extends TestCase
         $this->assertLessThan(PerformanceBudget::seconds(2.5), $elapsed, sprintf('the query took %.2f s', $elapsed));
     }
 
+    // Every rule matches every element: the index stops at its entry budget, long before the time budget or 128 MB.
+    public function test_the_index_of_colour_rules_has_a_memory_budget(): void
+    {
+        $css = implode('', array_map(fn (int $i): string => sprintf('b{color:#%06x}', $i), range(1, CssParser::MAX_INDEXED_RULES)));
+        $parser = (new CssParser)->parse(HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en"><head><title>Index</title><style>'.$css.'</style></head><body>'.str_repeat('<p>'.str_repeat('<b>', 10).'x'.str_repeat('</b>', 10).'</p>', 100).'</body></html>'));
+        $before = memory_get_usage();
+        $parser->buildIndex();
+
+        $this->assertTrue($parser->isTruncated());
+        $this->assertLessThan(64 * 1024 * 1024, memory_get_usage() - $before);
+    }
+
     // Selectors beyond the bounds are not queried at all.
     #[Group('performance')]
     public function test_selectors_that_ask_too_much_of_the_ancestors_stay_in_budget(): void

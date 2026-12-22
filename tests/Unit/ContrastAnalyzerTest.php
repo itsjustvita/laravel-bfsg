@@ -290,7 +290,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
 
     public function test_inherited_link_and_button_colours_are_definite(): void
     {
-        $css = '.text-gray-300{--tw-text-opacity:1;color:rgb(209 213 219 / var(--tw-text-opacity))} a,button{color:inherit}';
+        $css = '.text-gray-300{--tw-text-opacity:1;color:rgb(209 213 219 / var(--tw-text-opacity))} a,button{color:inherit} button{background-color:transparent}';
         $violations = array_filter(
             $this->analyze($this->page($css, '<p class="text-gray-300">Text <a href="#">link</a> <button>button</button></p>')),
             fn ($violation) => $violation->key === 'contrast.insufficient',
@@ -548,7 +548,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
             .' .text-gray-400{color:#99a1af}';
 
         $violation = $this->assertHasViolation($this->analyze($this->page($css, self::ICON_BUTTON)), 'contrast.insufficient', element: 'span.sr-only', severity: Severity::Error);
-        $this->assertSame('2.60', $violation->params['ratio']);
+        $this->assertSame('2.26', $violation->params['ratio'], 'on the grey a browser gives a button');
     }
 
     // C2: a focus variant does not apply at rest, a not-sr-only class on the element itself does.
@@ -561,7 +561,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([], $this->analyze($this->page($css, $button('sr-only focus:not-sr-only'))));
 
         $violation = $this->assertHasViolation($this->analyze($this->page($css, $button('sr-only not-sr-only'))), 'contrast.insufficient', severity: Severity::Error);
-        $this->assertSame('2.60', $violation->params['ratio']);
+        $this->assertSame('2.26', $violation->params['ratio']);
     }
 
     // C2, R7: a skip link is clipped only until it takes focus, so it is measured as in 3.1.0.
@@ -756,7 +756,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
             $this->assertSame([], $violations);
         } else {
             $violation = $this->assertHasViolation($violations, 'contrast.insufficient', element: 'span.sr-only.x', severity: Severity::Error);
-            $this->assertSame('2.60', $violation->params['ratio']);
+            $this->assertSame('2.26', $violation->params['ratio']);
         }
     }
 
@@ -1459,6 +1459,27 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([[Severity::Warning, 'contrast.insufficient', 2.8]], $analyze('nav{background:#1d4ed8}', '<nav><a href="#">Text</a></nav>'), 'the default link colour');
         $this->assertSame([[Severity::Error, 'contrast.insufficient', 1.0]], $analyze('a{color:#fff;background:#fff}', '<a href="#">Text</a>'), 'colours of the author stay definite');
         $this->assertSame([], $analyze('a,button{color:inherit;background:none}', '<a href="#">Text</a><button>Text</button>'), 'a reset');
+    }
+
+    // A light page: links, buttons and fields do not take the colours of a dark panel around them.
+    public function test_elements_with_their_own_colours_are_measured_with_them_on_a_light_page(): void
+    {
+        $analyze = fn (string $css, string $body): array => array_map(
+            fn (Violation $violation): array => [$violation->severity, $violation->element, $violation->params['ratio'], $violation->params['foreground'], $violation->params['background']],
+            $this->analyze($this->page($css, $body)),
+        );
+        $panel = '.p{background:#222;color:#fff}';
+
+        foreach (['<button>Text</button>', '<textarea>Text</textarea>', '<select><option>Text</option></select>', '<mark>Text</mark>', '<dialog open>Text</dialog>', '<div popover>Text</div>', '<a name="n">Text</a>'] as $element) {
+            $this->assertSame([], $analyze($panel, "<div class=\"p\">$element</div>"), $element);
+            $this->assertSame([], $analyze('.p{background:#222}', '<div class="p">'.str_replace('<a name="n">Text</a>', '', $element).'</div>'), "$element: black on its own background");
+        }
+
+        $this->assertSame([[Severity::Error, 'a', '1.69', '#0000ee', '#222222']], $analyze($panel, '<div class="p"><a href="/">Text</a></div>'), 'the default link colour');
+        $this->assertSame([], $analyze($panel.' a{color:inherit}', '<div class="p"><a href="/">Text</a></div>'));
+        $this->assertSame([], $analyze('', '<p>Text <a href="/">Text</a> <button>Text</button></p>'), 'no notice either');
+        $this->assertSame([[Severity::Error, 'button', '3.89', '#777777', '#efefef']], $analyze('button{color:#777}', '<button>Text</button>'));
+        $this->assertSame([[Severity::Error, 'button', '1.32', '#000000', '#222222']], $analyze('button{background:#222}', '<button>Text</button>'));
     }
 
     public function test_the_own_colours_of_an_element_are_part_of_the_style_chain(): void

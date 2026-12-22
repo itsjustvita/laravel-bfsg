@@ -42,6 +42,12 @@ class CssParser
     public const INDEX_TIME_BUDGET_SECONDS = 5.0;
 
     /**
+     * Index entries (matched element × rule) of the rules with INDEXED_PROPERTIES, about 40 MB. A rule that would start
+     * beyond them is skipped without matching (truncated); large real pages have some thousand.
+     */
+    private const MAX_INDEX_ENTRIES = 1000000;
+
+    /**
      * Index entries (matched element × rule) of custom-property-only rules and maybe rules. The first rule that does not
      * fit fills the index: it and every later such rule are skipped without matching (truncated).
      */
@@ -188,7 +194,8 @@ class CssParser
 
     /**
      * The text colour and background Chromium's stylesheet gives the elements it colours itself (ownColours(); null: none),
-     * for a light and a dark scheme. Other browsers differ: they are estimates, except the system colours of `canvas`.
+     * for a light and a dark scheme. In a light one other browsers paint the same or nearly so; in a dark one they differ
+     * and these are estimates, except the system colours of `canvas`.
      */
     private const OWN_COLOURS = [
         'link' => ['light' => ['#0000ee', null], 'dark' => ['#9e9eff', null]],
@@ -753,9 +760,9 @@ class CssParser
 
     /**
      * Build the element index unless it exists. Rules carrying one of INDEXED_PROPERTIES and rules carrying only
-     * custom properties have separate budgets (MAX_INDEXED_RULES, MAX_CUSTOM_PROPERTY_RULES), and custom-property and
-     * maybe rules together index at most MAX_CUSTOM_INDEX_ENTRIES matches (maybe rules without custom properties
-     * MAX_MAYBE_INDEX_ENTRIES of their own): rules beyond a budget are skipped. The build
+     * custom properties have separate budgets (MAX_INDEXED_RULES with MAX_INDEX_ENTRIES matches, MAX_CUSTOM_PROPERTY_RULES),
+     * and custom-property and maybe rules together index at most MAX_CUSTOM_INDEX_ENTRIES matches (maybe rules without
+     * custom properties MAX_MAYBE_INDEX_ENTRIES of their own): rules beyond a budget are skipped. The build
      * stops when the deadline (microtime(true) value; INDEX_TIME_BUDGET_SECONDS from the call when none is given)
      * passes. Each of these marks the results truncated (approximate).
      */
@@ -769,6 +776,7 @@ class CssParser
         $deadline ??= microtime(true) + self::INDEX_TIME_BUDGET_SECONDS;
         $counts = ['rule' => 0, 'custom' => 0, 'clipping' => 0];
         $limits = ['rule' => self::MAX_INDEXED_RULES, 'custom' => self::MAX_CUSTOM_PROPERTY_RULES, 'clipping' => PHP_INT_MAX]; // see clippingTruncated
+        $entries = 0;
         $tokens = null;
         $keys = []; // spl_object_id => [element, node path] of the elements custom-property and maybe rules matched
 
@@ -837,6 +845,12 @@ class CssParser
                 continue;
             }
 
+            if ($kind !== 'custom' && $entries >= self::MAX_INDEX_ENTRIES) {
+                $this->truncated = true; // the index is full
+
+                continue;
+            }
+
             $expression = $this->document === null ? null : $this->simpleSelectorToXpath($rule['selector']);
 
             if ($expression === null) {
@@ -881,6 +895,7 @@ class CssParser
             foreach ($this->elementsMatching($rule['selector'], $expression, $tokens) as $element) {
                 $key = $this->nodeKey($element);
                 $this->index[$key][] = $position;
+                $entries++;
 
                 if ($custom) {
                     $this->customOwners[$key] = true;
@@ -2058,7 +2073,7 @@ class CssParser
      *   or the cascade layer order is ambiguous (a viewport or undecidable @supports condition or an escaped layer name
      *   could change it, see rankLayers()), so the winning declarations are unknown; or the text has the default colour
      *   and the colour scheme that decides it is uncertain (colorScheme()); or the text colour or a background of that
-     *   range is the browser's own for the element in a dark scheme (ownColours());
+     *   range is the browser's own for the element in a dark or uncertain scheme (ownColours());
      * - `limit`: the index is truncated (isTruncated()), or a maybe rule may hide the text: by display, visibility or
      *   content-visibility on the element or an ancestor (maybeHidden()), or by clipping it to nothing or keeping it from
      *   being clipped (clippingUncertain()).
@@ -4585,13 +4600,13 @@ class CssParser
     /**
      * Whether a selector provably matches no element of the document (R10): a required compound names a class or an id
      * that no element carries (compared ASCII case-insensitively, as in quirks mode), an attribute selector whose
-     * attribute no element carries (attributeNameAt(), I2), or needs a pseudo-class of
-     * STATE_ATTRIBUTES that no element can match (R12). Beyond MAX_DOCUMENT_TOKENS every selector may match. Required are the compounds of the selector itself and
+     * attribute no element carries (attributeNameAt(), I2), or needs a pseudo-class of STATE_ATTRIBUTES that no element
+     * can match (R12). Beyond MAX_DOCUMENT_TOKENS every selector may match. Required are the compounds of the selector itself and
      * of the argument lists of :is(), :where(), :matches(), :-webkit-any(), :-moz-any() and :has(), a list counting only
      * when every argument cannot match; the arguments of :not() and of every other function never count. Lists nested
      * deeper than MAX_MATCH_NESTING may match. One escape-aware scan per nesting level, without backtracking.
      */
-    private function cannotMatch(string $selector, int $nesting = 0): bool
+    public function cannotMatch(string $selector, int $nesting = 0): bool
     {
         $tokens = $this->documentTokens();
 
@@ -5560,10 +5575,8 @@ class CssParser
 
     /**
      * The text colour and background a browser gives the element where no rule of the page does (OWN_COLOURS; null: none):
-     * a link, a button, a form field, a dialog, a popover and <mark> do not take the text colour of the page. Only where the
-     * scheme of the element or the page is dark or uncertain: a light page is measured with the colours of the parent.
-     * With the uncertainty of both: `colour`, except for a dialog and a popover of a known scheme, whose system colours are
-     * those of a page without colours of its own.
+     * a link, a button, a form field, a dialog, a popover and <mark> do not take the text colour of the page. With the
+     * uncertainty of both: `colour` where the scheme is uncertain, or dark and the colours an estimate.
      *
      * @return array{0: ?Color, 1: ?Color, 2: list<string>}
      */
@@ -5585,15 +5598,9 @@ class CssParser
         }
 
         [$dark, $uncertain] = $this->colorScheme($element, $key);
-        [$root, $rootKey] = $this->rootContext();
-
-        if (! $dark && ! $uncertain && ($root === null || $this->rootScheme($root, $rootKey) === [false, false])) {
-            return [null, null, []];
-        }
-
         [$text, $background] = self::OWN_COLOURS[$kind][$dark ? 'dark' : 'light'];
 
-        return [Color::parse($text), $background === null ? null : Color::parse($background), $kind === 'canvas' && ! $uncertain ? [] : ['colour']];
+        return [Color::parse($text), $background === null ? null : Color::parse($background), $uncertain || ($dark && $kind !== 'canvas') ? ['colour'] : []];
     }
 
     /**

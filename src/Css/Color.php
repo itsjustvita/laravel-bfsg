@@ -501,7 +501,8 @@ final class Color
             return $c <= 0.03928 ? $c / 12.92 : (($c + 0.055) / 1.055) ** 2.4;
         };
 
-        return 0.2126 * $channel($this->r) + 0.7152 * $channel($this->g) + 0.0722 * $channel($this->b);
+        // Rounded as a screen shows them and toHex() prints them: oklch() and mixed colours have fractions.
+        return 0.2126 * $channel(round($this->r)) + 0.7152 * $channel(round($this->g)) + 0.0722 * $channel(round($this->b));
     }
 
     /** Unrounded WCAG contrast ratio; compare thresholds against this value. */
