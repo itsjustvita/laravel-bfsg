@@ -170,7 +170,7 @@ JS;
             'ignoredSelectors' => (array) config('bfsg.ignored_selectors', []),
             'inlineStylesheets' => null,
             'maxStylesheets' => (int) config('bfsg.fetch.max_stylesheets', 5),
-            'maxStylesheetBytes' => (int) config('bfsg.fetch.max_stylesheet_bytes', 524288),
+            'maxStylesheetBytes' => (int) config('bfsg.fetch.max_stylesheet_bytes', 1048576),
         ], $options);
         $options['inlineStylesheets'] ??= filter_var(config('bfsg.fetch.inline_stylesheets', true), FILTER_VALIDATE_BOOL);
 

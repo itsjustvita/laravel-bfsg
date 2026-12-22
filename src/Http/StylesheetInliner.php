@@ -56,7 +56,7 @@ final class StylesheetInliner
     public function __construct(?int $maxStylesheets = null, ?int $maxBytes = null)
     {
         $this->maxStylesheets = $maxStylesheets ?? (int) config('bfsg.fetch.max_stylesheets', 5);
-        $this->maxBytes = $maxBytes ?? (int) config('bfsg.fetch.max_stylesheet_bytes', 524288);
+        $this->maxBytes = $maxBytes ?? (int) config('bfsg.fetch.max_stylesheet_bytes', 1048576);
         $this->fontHosts = CssParser::fontStylesheetHosts();
     }
 

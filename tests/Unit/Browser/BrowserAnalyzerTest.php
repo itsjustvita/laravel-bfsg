@@ -194,7 +194,7 @@ class BrowserAnalyzerTest extends TestCase
         (new BrowserAnalyzer('/srv/app'))->render('https://example.com/');
         (new BrowserAnalyzer('/srv/app'))->render('https://example.com/', ['inlineStylesheets' => true]);
 
-        $this->assertStringContainsString('"inlineStylesheets":true,"maxStylesheets":5,"maxStylesheetBytes":524288', $this->runs[1]['script']);
+        $this->assertStringContainsString('"inlineStylesheets":true,"maxStylesheets":5,"maxStylesheetBytes":1048576', $this->runs[1]['script']);
         $this->assertStringContainsString('"inlineStylesheets":false,"maxStylesheets":2,"maxStylesheetBytes":1000', $this->runs[3]['script']);
         $this->assertStringContainsString('"inlineStylesheets":true,"maxStylesheets":2,"maxStylesheetBytes":1000', $this->runs[5]['script']);
         $this->assertStringContainsString('const inlineStylesheets = '.BrowserAnalyzer::INLINE_STYLESHEETS_JS.';', $this->runs[1]['script']);

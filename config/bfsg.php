@@ -79,7 +79,7 @@ return [
         'user_agent' => 'laravel-bfsg/3.0 (+https://github.com/itsjustvita/laravel-bfsg)',
         'inline_stylesheets' => env('BFSG_INLINE_CSS', true),
         'max_stylesheets' => 5,
-        'max_stylesheet_bytes' => 524288,
+        'max_stylesheet_bytes' => 1048576,
         'font_stylesheet_hosts' => ['fonts.googleapis.com', 'fonts.bunny.net', 'use.typekit.net', 'fonts.cdnfonts.com'],
     ],
 

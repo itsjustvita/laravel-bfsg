@@ -567,6 +567,23 @@ class UrlFetcherTest extends TestCase
         $this->assertStringContainsString("<style data-bfsg-inlined=\"/dark.css\" media=\"(prefers-color-scheme: dark\u{FFFD})\">p { color: #eee }</style>", $page->html);
     }
 
+    // Filament's app.css has 706 KB.
+    public function test_stylesheets_up_to_one_mebibyte_are_inlined_by_default(): void
+    {
+        $css = fn (int $bytes): string => str_pad('.a{color:#111}', $bytes, ' ');
+        Http::fake([
+            'https://example.com/' => Http::response('<html><head><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/huge.css"></head><body>x</body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://example.com/app.css' => Http::response($css(1048576), 200, ['Content-Type' => 'text/css']),
+            'https://example.com/huge.css' => Http::response($css(1048577), 200, ['Content-Type' => 'text/css']),
+        ]);
+
+        $page = app(UrlFetcher::class)->fetch('https://example.com/');
+
+        $this->assertStringContainsString('<style data-bfsg-inlined="/app.css">', $page->html);
+        $this->assertStringContainsString('<link rel="stylesheet" href="/huge.css">', $page->html);
+        $this->assertSame(['Stylesheet /huge.css was not inlined: larger than 1048576 bytes.'], $page->warnings);
+    }
+
     public function test_stylesheet_limits_and_the_switch(): void
     {
         config()->set('bfsg.fetch.max_stylesheets', 2);

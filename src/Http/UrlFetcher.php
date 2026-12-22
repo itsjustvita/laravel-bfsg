@@ -503,7 +503,7 @@ class UrlFetcher
             AuthenticatedHttpClient::origin($url) === AuthenticatedHttpClient::origin($pageUrl) => $pagePin,
             default => $this->guard($url, $options, $client, $warnings),
         };
-        $maxBytes = (int) config('bfsg.fetch.max_stylesheet_bytes', 524288);
+        $maxBytes = (int) config('bfsg.fetch.max_stylesheet_bytes', 1048576);
 
         if ($viaKernel) {
             $file = $this->inProcess->publicFile((string) parse_url($url, PHP_URL_PATH), $maxBytes);
