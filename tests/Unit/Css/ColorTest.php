@@ -51,6 +51,18 @@ class ColorTest extends TestCase
         $this->assertSame(1.61, Color::parse('#ccc')->contrastWith($white));
     }
 
+    // A fourth channel without a slash is the alpha of the comma syntax only (Chromium 161 drops the others).
+    public function test_a_fourth_channel_needs_the_comma_syntax(): void
+    {
+        foreach (['rgba(1,2,3,.5)', 'rgb(1 , 2 , 3 , .5)', 'hsl(0,100%,50%,50%)'] as $value) {
+            $this->assertEqualsWithDelta(0.5, Color::parse($value)->a, 0.01, $value);
+        }
+
+        foreach (['rgb(12 -5 0 0)', 'rgba(1 2 3 .5)', 'rgb(1 2 3, .5)', 'rgb(1, 2 3 .5)', 'hsl(0 100% 50% .5)'] as $value) {
+            $this->assertNull(Color::parse($value), $value);
+        }
+    }
+
     public function test_alpha_compositing(): void
     {
         $half = Color::parse('rgba(0,0,0,0.5)');

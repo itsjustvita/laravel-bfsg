@@ -564,8 +564,8 @@ final class Color
     }
 
     /**
-     * Splits the arguments of a colour function into channel tokens and an optional alpha token.
-     * Legacy rgb()/hsl() also accept commas and a fourth channel as alpha.
+     * Splits the arguments of a colour function into channel tokens and an optional alpha token behind a slash. Legacy
+     * rgb()/hsl() also accept commas, and a fourth channel as alpha when commas separate all of them.
      *
      * @return ?array{0: list<string>, 1: ?string}
      */
@@ -588,7 +588,7 @@ final class Color
             }
 
             $alpha = $alphaTokens[0];
-        } elseif ($legacy && count($channels) === $count + 1) {
+        } elseif ($legacy && count($channels) === $count + 1 && substr_count($inner, ',') === $count) {
             $alpha = array_pop($channels);
         }
 
