@@ -429,7 +429,7 @@ class CssParserTest extends TestCase
     {
         $parser = new CssParser;
 
-        foreach ([':where(table > tr) td', ':where(tbody > tr) td', ':is(thead, tbody) td', ':is(.t > tr) td', 'td:not(table > tr > td, .n)', 'tbody td:is(.a, .b)', ':is(table, .t) > tr td'] as $selector) {
+        foreach ([':where(table > tr) td', ':where(tbody > tr) td', ':is(thead, tbody) td', ':is(.t > tr) td', 'td:not(table > tr > td, .n)', 'tbody td:is(.a, .b)', ':is(table, .t) > tr td', 'table > :is(tr, .n) td'] as $selector) {
             $this->assertNull($parser->simpleSelectorToXpath($selector), $selector);
             $this->assertNull($parser->matchExpression($selector), $selector);
         }
@@ -676,6 +676,7 @@ class CssParserTest extends TestCase
             'two descendants' => ['main .n2 i', '//main//*'.$class('n2').'//i'],
             'a child below a descendant' => ['.n1 > .n2 .n3', '//*'.$class('n1').'/*'.$class('n2').'//*'.$class('n3')],
             'a descendant below a child' => ['.n1 .n4 > .n2 > i', '//*'.$class('n1').'//*'.$class('n4').'/*'.$class('n2').'/i'],
+            'repeated classes count once' => [str_repeat('.n2', 70).' i', '//*'.$class('n2').'//i'],
             'the nearest does not fit' => ['.n4 .n2 .n2 i', '//*'.$class('n4').'//*'.$class('n2').'//*'.$class('n2').'//i'],
             'no match' => ['.n3 .n1', '//*'.$class('n3').'//*'.$class('n1')],
         ];
@@ -690,13 +691,33 @@ class CssParserTest extends TestCase
         $this->assertSame($paths($downwards), $paths((new CssParser)->simpleSelectorToXpath($selector)));
     }
 
-    // Read upwards the parents of a compound nest, and libxml's expression parser stops at a depth.
-    public function test_a_plain_selector_of_any_length_is_evaluated(): void
+    // Conditions on parents nest, and libxml's expression parser stops at a depth.
+    public function test_a_chain_of_any_number_of_parents_is_evaluated(): void
     {
-        $selector = 'main'.str_repeat(' > *', 2000).' > p, main'.str_repeat(' div', 2000).' p';
-        [$parser, $document] = $this->parsed($selector.'{color:#111} main p{color:#222}', '<main><p id="t">x</p></main>');
+        $chain = 'main'.str_repeat(' > *', 2000);
 
-        $this->assertSame('#222222', $parser->resolveColors($this->target($document))['foreground']->toHex());
+        foreach ([$chain.' > p', $chain.' > .c', $chain.' > #t'] as $selector) {
+            [$parser, $document] = $this->parsed($selector.'{color:#111} main p{color:#222}', '<main><p id="t" class="c">x</p></main>');
+
+            $this->assertSame('#222222', $parser->resolveColors($this->target($document))['foreground']->toHex());
+            $this->assertSame([], $this->uncertaintyOf($selector.'{color:#111}', '<main><p id="t" class="c">x</p></main>'));
+        }
+    }
+
+    // An XPath query cannot be interrupted: conditions tested on every ancestor of every element are limited without lists too.
+    public function test_a_selector_that_asks_too_much_of_the_ancestors_is_not_decided(): void
+    {
+        $parser = new CssParser;
+        $classes = fn (int $count): string => implode('', array_map(fn (int $i): string => ".c$i", range(1, $count)));
+
+        $this->assertNotNull($parser->simpleSelectorToXpath($classes(6).' .x'));
+        $this->assertNull($parser->simpleSelectorToXpath($classes(7).' .x'));
+        $this->assertNull($parser->matchExpression($classes(7).' .x'));
+        $this->assertNotNull($parser->simpleSelectorToXpath($classes(70).' > .x'), 'once per element');
+        $this->assertNotNull($parser->simpleSelectorToXpath($classes(70)));
+        $this->assertNotNull($parser->simpleSelectorToXpath(str_repeat('* ', 63).'p'));
+        $this->assertNull($parser->simpleSelectorToXpath(str_repeat('* ', 64).'p'));
+        $this->assertSame(['colour'], $this->uncertaintyOf($classes(7).' p{color:#aaa}', '<div class="'.str_replace('.', ' ', $classes(7)).'"><p id="t">x</p></div>'));
     }
 
     public function test_index_is_used_even_without_matching_rules(): void
@@ -1332,6 +1353,11 @@ class CssParserTest extends TestCase
             'p.x{.dark &{color:red}}' => ['.dark p.x'],
             '.a .b{& .c{color:red} &.d{color:red} .e{color:red} > .f{color:red}}' => ['.a .b .c', '.a .b.d', '.a .b .e', '.a .b > .f'],
             '.a .b{.dark &{color:red}}' => ['.dark :is(.a .b)'],
+            '.a b:hover:focus{.dark &{color:red}}' => ['.dark :is(.a b):hover:focus'],
+            '.a :focus{.dark &{color:red}}' => ['.dark :is(.a *):focus'],
+            'p:focus{.x&{color:red}}' => ['.x:is(p):focus'],
+            '.a .b\\:focus{.dark &{color:red}}' => ['.dark :is(.a .b\\:focus)'],
+            '.a b::before{.dark &{color:red}}' => ['.dark :is(.a b::before)'],
             '.a>.b{.c>&{color:red}}' => ['.c>:is(.a>.b)'],
             '.a .b{& + &{color:red}}' => ['.a .b + :is(.a .b)'],
             '.a .b, .c{.dark &{color:red}}' => ['.dark :is(.a .b)', '.dark .c'],

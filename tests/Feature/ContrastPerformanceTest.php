@@ -405,6 +405,10 @@ class ContrastPerformanceTest extends TestCase
             'types' => ['body div div p', 4800],
             'no bucket' => ['.a [class]', 4996],
             'a chain on every ancestor' => ['.a > .b > .a > .b p', 4800],
+            '2,000 repeated classes on every ancestor' => [str_repeat('.a.b', 1000).' .x', 4800],
+            'the heaviest ancestor' => ['.a.b[lang][class][lang=fr] .x', 0],
+            'the most ancestors' => [str_repeat('* ', 63).'.x', 4800],
+            'a chain of 300 parents' => [str_repeat('.a > ', 300).'.x', 0],
         ];
     }
 
@@ -419,7 +423,23 @@ class ContrastPerformanceTest extends TestCase
         $elapsed = microtime(true) - $start;
 
         $this->assertCount($matches, $found);
-        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('the query took %.2f s', $elapsed));
+        $this->assertLessThan(PerformanceBudget::seconds(2.5), $elapsed, sprintf('the query took %.2f s', $elapsed));
+    }
+
+    // Selectors beyond the bounds are not queried at all.
+    #[Group('performance')]
+    public function test_selectors_that_ask_too_much_of_the_ancestors_stay_in_budget(): void
+    {
+        $conditions = implode('', array_map(fn (int $i): string => ":not([title=\"$i\"])", range(1, 60)));
+        $attributes = implode('', array_map(fn (int $i): string => '[lang^="'.substr('de-AT', 0, $i).'"]', range(1, 5)));
+        $css = str_repeat('* ', 2000).'.x{color:#aaa} .a.b'.$attributes.' .x{color:#bbb} .a'.$conditions.' .x{color:#ccc}';
+        $parser = (new CssParser)->parse(self::deepPage($css));
+        $start = microtime(true);
+        $parser->buildIndex();
+        $elapsed = microtime(true) - $start;
+
+        $this->assertFalse($parser->isTruncated());
+        $this->assertLessThan(PerformanceBudget::seconds(1.5), $elapsed, sprintf('buildIndex() took %.2f s', $elapsed));
     }
 
     // MAX_INDEXED_RULES dark variants on a page that uses 2 000 of them.

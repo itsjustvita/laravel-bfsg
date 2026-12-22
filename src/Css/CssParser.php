@@ -105,8 +105,8 @@ class CssParser
     /** Weight of all simple selectors of a selector with lists, each tested once per candidate (128 classes: about 0.6 s with 5 000 candidates). */
     private const MAX_LIST_WEIGHT = 384;
 
-    /** Compounds up to which a selector without lists is read from the subject upwards; the parents of a longer one would nest deeper than libxml's expression parser goes. */
-    private const MAX_UPWARD_COMPOUNDS = 64;
+    /** Compounds up to which a selector without lists is read from the subject upwards; more of them that need an ancestor are not decided. */
+    private const MAX_WALKED_COMPOUNDS = 64;
 
     /**
      * What a selector uses of the list bounds (compounds()); `lists`: whether it has an argument list, else none applies;
@@ -1770,7 +1770,7 @@ class CssParser
      * Convert a selector of the supported subset to an absolute XPath, or null when any part is unsupported.
      * Supported: type, *, .class, #id, [attr], [attr=|~=|^=|$=|*=||=value], :root, :link, :first-child,
      * :last-child, :is(), :where() and :not() with a list of selectors of this subset (argumentList(), within the
-     * MAX_LIST_* bounds), descendant and child combinators.
+     * MAX_LIST_* bounds), descendant and child combinators (isDecidable()).
      */
     public function simpleSelectorToXpath(string $selector): ?string
     {
@@ -1781,13 +1781,18 @@ class CssParser
             return null;
         }
 
-        if ($usage['lists'] || count($compounds) <= self::MAX_UPWARD_COMPOUNDS) {
-            // Read from the subject upwards: `//a//b` collects every b once per a above it, quadratic on a deep document.
-            $subject = $this->subjectConditions($compounds, 0, $usage);
+        $subject = $this->subjectConditions($compounds, 0, $usage);
 
-            return $subject === null || ! $this->isDecidable($usage) ? null : '//'.$this->compoundXpath($subject);
+        if ($subject === null || ! $this->isDecidable($compounds, $usage)) {
+            return null;
         }
 
+        if ($usage['lists'] || $this->hasAncestors($compounds)) {
+            // Read from the subject upwards: `//a//b` collects every b once per a above it, quadratic on a deep document.
+            return '//'.$this->compoundXpath($subject);
+        }
+
+        // Parents only: from the root downwards every condition is tested once per element, and nothing nests.
         $xpath = '';
 
         foreach ($compounds as $compound) {
@@ -1795,6 +1800,12 @@ class CssParser
         }
 
         return $xpath;
+    }
+
+    /** @param  list<array{combinator: string}>  $compounds */
+    private function hasAncestors(array $compounds): bool
+    {
+        return in_array(' ', array_column($compounds, 'combinator'), true);
     }
 
     /**
@@ -1826,7 +1837,7 @@ class CssParser
             }
 
             $usage['tbody'] = $usage['tbody'] || $compound['name'] === 'tbody'
-                || ($combinator === '>' && $compound['name'] === 'tr' && in_array(end($compounds)['name'], ['table', '*'], true));
+                || ($combinator === '>' && in_array([end($compounds)['name'], $compound['name']], [['table', 'tr'], ['table', '*'], ['*', 'tr']], true));
             $compounds[] = ['combinator' => $combinator, ...$compound];
             $whitespace = $this->skipWhitespace($selector, $position);
 
@@ -1958,14 +1969,21 @@ class CssParser
     }
 
     /**
-     * Whether a selector may be evaluated: one with a list only within the bounds, and not when an implied <tbody> matters.
+     * Whether a selector may be evaluated: one with a list only within the bounds, and not when an implied <tbody>
+     * matters; one without lists that walks up the ancestors only when that is short and cheap for each of them (an XPath
+     * query cannot be interrupted).
      *
+     * @param  list<array{combinator: string}>  $compounds
      * @param  array{lists: bool, tbody: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
      */
-    private function isDecidable(array $usage): bool
+    private function isDecidable(array $compounds, array $usage): bool
     {
-        return ! $usage['lists'] || (! $usage['tbody'] && $usage['arguments'] <= self::MAX_SELECTOR_ARGUMENTS
-            && $usage['descendants'] <= self::MAX_LIST_DESCENDANTS && $usage['walked'] <= self::MAX_WALKED_WEIGHT && $usage['weight'] <= self::MAX_LIST_WEIGHT);
+        if ($usage['lists']) {
+            return ! $usage['tbody'] && $usage['arguments'] <= self::MAX_SELECTOR_ARGUMENTS
+                && $usage['descendants'] <= self::MAX_LIST_DESCENDANTS && $usage['walked'] <= self::MAX_WALKED_WEIGHT && $usage['weight'] <= self::MAX_LIST_WEIGHT;
+        }
+
+        return ! $this->hasAncestors($compounds) || (count($compounds) <= self::MAX_WALKED_COMPOUNDS && $usage['walked'] <= self::MAX_WALKED_WEIGHT);
     }
 
     /** @return array<string, array{value: string, important: bool}> cascaded declarations of the element itself */
@@ -3400,7 +3418,7 @@ class CssParser
                     default => 'joined', // to the compound before it
                 };
                 $expansions *= $argument ? 1 : $count;
-                $bytes += $argument ? $listBytes : $longest + ($place === 'start' ? 0 : 5); // ":is()"
+                $bytes += $argument ? $listBytes : $longest + ($place === 'start' ? 0 : 6); // ":is(*)"
 
                 if ($combinations + $expansions > self::MAX_NESTED_SELECTOR_COMBINATIONS) {
                     return null;
@@ -3433,7 +3451,7 @@ class CssParser
                 $next = [];
                 $place = $places[$index];
                 $inserted[$place] ??= $place === 'argument' ? [':is('.implode(', ', $parents).')'] : array_map(
-                    fn (string $parent): string => $this->hasCombinator($parent) || ($place === 'joined' && preg_match('/^[a-zA-Z_*\\\\\x80-\xFF-]/', $parent) === 1) ? ':is('.$parent.')' : $parent,
+                    fn (string $parent): string => $this->hasCombinator($parent) || ($place === 'joined' && preg_match('/^[a-zA-Z_*\\\\\x80-\xFF-]/', $parent) === 1) ? $this->wrappedParent($parent) : $parent,
                     $parents,
                 );
 
@@ -3452,6 +3470,21 @@ class CssParser
         }
 
         return $selectors;
+    }
+
+    /**
+     * A parent selector as one compound. Its trailing user-action states stay behind the list (`:is(.card a):focus`), which
+     * means the same and keeps the state readable at the end of the selector (FocusAnalyzer).
+     */
+    private function wrappedParent(string $parent): string
+    {
+        if (preg_match('/(?<![:\\\\])(?::(?:hover|focus-visible|focus-within|focus|active|visited))++$/i', $parent, $m) !== 1) {
+            return ':is('.$parent.')';
+        }
+
+        $stateless = substr($parent, 0, -strlen($m[0]));
+
+        return ':is('.$stateless.($stateless === '' || str_contains(' >+~', $stateless[-1]) ? '*' : '').')'.$m[0];
     }
 
     /** Whether a selector has a combinator outside parentheses, brackets, strings and escapes. */
@@ -3618,8 +3651,9 @@ class CssParser
     /**
      * A selector of the supported subset as an expression evaluated with the candidate element as context node
      * (`self::c[ancestor::b[parent::a][1]]` for `a > b c`, see subjectConditions()), plus the bucket of its rightmost
-     * compound: its first id, else its first class, else null. A list with one argument that can match at rest lends its
-     * compound the argument's bucket.
+     * compound: its first id, else its first class, else null (also for a chain of more than MAX_WALKED_COMPOUNDS parents,
+     * which would nest deeper than libxml's expression parser goes). A list with one argument that can match at rest
+     * lends its compound the argument's bucket.
      *
      * @return array{expression: string, bucket: array{0: 'class'|'id', 1: string}|null}|null
      */
@@ -3629,11 +3663,12 @@ class CssParser
         $compounds = $this->compounds($selector, 0, $usage);
         $subject = $compounds === null ? null : $this->subjectConditions($compounds, 0, $usage);
 
-        if ($subject === null || ! $this->isDecidable($usage)) {
+        if ($subject === null || ! $this->isDecidable($compounds, $usage)) {
             return null;
         }
 
         $bucket = match (true) {
+            ! $usage['lists'] && count($compounds) > self::MAX_WALKED_COMPOUNDS => null, // simpleSelectorToXpath() does not nest it
             isset($subject['tokens']['id']) => ['id', $subject['tokens']['id']],
             isset($subject['tokens']['class']) => ['class', $subject['tokens']['class']],
             default => null,
@@ -5963,6 +5998,7 @@ class CssParser
         $start = $position;
         $length = strlen($selector);
         $compound = ['name' => '*', 'tests' => [], 'walks' => [], 'closed' => true, 'weight' => 0, 'tokens' => []];
+        $repeated = [];
 
         if ($position < $length && $selector[$position] === '*') {
             $position++;
@@ -5978,9 +6014,15 @@ class CssParser
             $predicate = $this->simplePredicate($selector, $position, $compound['tokens'], $weight);
 
             if ($predicate !== null) {
-                $compound['tests'][] = $predicate;
-                $compound['weight'] += $weight;
-                $usage['weight'] += $weight;
+                if (! isset($repeated[$predicate])) {
+                    $compound['tests'][] = $predicate;
+                    $compound['weight'] += $weight;
+                    $usage['weight'] += $weight;
+                }
+
+                if ($nesting === 0) {
+                    $repeated[$predicate] = true; // `.a.a` only raises the specificity; the bounds of a list count what is written
+                }
 
                 continue;
             }

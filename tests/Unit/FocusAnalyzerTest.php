@@ -133,6 +133,16 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([], $this->analyze($this->styled($css.' .card a{.dark &:focus-visible{outline:2px solid #005fcc}}', '<div class="card dark"><a href="/">Link</a></div>')));
     }
 
+    // The state may belong to the parent: `.dark &` below `.card a:focus` is `.dark :is(.card a):focus`.
+    public function test_a_focus_rule_with_a_nested_theme_is_seen(): void
+    {
+        $body = '<div class="dark"><div class="card"><a href="/">Link</a></div></div>';
+
+        $this->assertHasViolation($this->analyze($this->styled('.card a:focus{.dark &{outline:none}}', $body)), 'focus.outline_removed', severity: Severity::Error);
+        $this->assertSame([], $this->analyze($this->styled('.card a{&:focus{outline:none;.dark &{outline:2px solid #fff}}}', $body)));
+        $this->assertSame([], $this->analyze($this->styled('.card a:focus{.dark &{outline:none}}', '<div class="card"><a href="/">Link</a></div>')), 'no .dark');
+    }
+
     // A user-action state in the base (`:is(:focus, :hover)`) never holds at rest, but may while the element has focus.
     public function test_a_state_in_the_base_keeps_the_error(): void
     {

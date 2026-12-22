@@ -32,7 +32,7 @@ A minor release about contrast on real Laravel pages: class-based dark mode (Tai
 - Contrast: a label is exempt as "disabled" only by its labeled control, not by another disabled field or by the content of a `<template>` inside it.
 - Focus: `focus.outline_removed` understands `:is()` and `:where()`: an outline removed for elements the page does not have is not reported, a visible indicator set with `:where(a, button):focus-visible` counts, and class names with capital letters are matched.
 - Credentials in URLs inside error messages are removed on the command line as well, and before a message is shortened.
-- Hostile pages: thousands of fields in one label (3,000: 12 s before), `:first-child` on long lists of siblings, descendant selectors on deeply nested documents, and very long selectors and comments are analysed in linear time.
+- Hostile pages: thousands of fields in one label (3,000: 12 s before), `:first-child` on long lists of siblings, descendant selectors on deeply nested documents, and very long selectors and comments are analysed in linear time. A selector with more than six classes on one ancestor or more than 64 parts counts as one the parser cannot evaluate.
 
 ## [3.2.0] - 2026-12-20
 
