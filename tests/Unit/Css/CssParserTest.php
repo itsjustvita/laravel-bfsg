@@ -1662,29 +1662,11 @@ class CssParserTest extends TestCase
         }
     }
 
-    /** @return array<string, array{0: string, 1: string, 2: list<string>}> the declarations of one block, the background and its uncertainty */
-    public static function backgroundsInOneBlock(): array
+    // Browsers drop an invalid `background`: the colour before it counts.
+    public function test_an_invalid_background_does_not_remove_the_colour_before_it(): void
     {
-        return [
-            'the shorthand resets the colour before it' => ['background-color:#fff;background:#222', '#222222', []],
-            'the colour after the shorthand counts' => ['background:#222;background-color:#eee', '#eeeeee', []],
-            'the last of three' => ['background:#222;background-color:#eee;background:#333', '#333333', []],
-            'the shorthand without a colour' => ['background-color:#222;background:none', '#ffffff', []],
-            'an image before the shorthand' => ['background-image:url(a.png);background:#222', '#222222', []],
-            'an image after the shorthand' => ['background:#222;background-image:url(a.png)', '#222222', ['backdrop']],
-            'an important colour stays' => ['background-color:#222!important;background:#eee', '#222222', []],
-            'both important' => ['background-color:#222!important;background:#eee!important', '#eeeeee', []],
-            'a keyword' => ['background-color:#222;background:inherit', '#ffffff', []],
-            'a gradient' => ['background-color:#222;background:linear-gradient(#fff,#fff)', '#ffffff', ['backdrop']],
-        ];
-    }
-
-    /** @param  list<string>  $uncertainty */
-    #[DataProvider('backgroundsInOneBlock')]
-    public function test_a_background_shorthand_resets_what_stands_before_it(string $block, string $background, array $uncertainty): void
-    {
-        foreach (['<html><head><style>p{%s}</style></head><body><p id="t">x</p></body></html>', '<html><head></head><body><p id="t" style="%s">x</p></body></html>'] as $page) {
-            $this->assertSame(['#000000', $background, $uncertainty], $this->pageColors(sprintf($page, $block)));
+        foreach (['none\\9', 'foo', '#12', 'red blue', '#fff !ie'] as $invalid) {
+            $this->assertSame(['#eeeeee', '#111111', []], $this->pageColors("<html><head><style>p{background-color:#111;color:#eee;background:$invalid}</style></head><body><p id=\"t\">x</p></body></html>"), $invalid);
         }
     }
 
@@ -1701,6 +1683,8 @@ class CssParserTest extends TestCase
             'textarea' => ['<textarea id="t">x</textarea>', '#ffffff', '#3b3b3b'],
             'input' => ['<input id="t">', '#ffffff', '#3b3b3b'],
             'mark' => ['<mark id="t">x</mark>', '#000000', '#ffff00'],
+            'link as a popover' => ['<a href="#" popover id="t">x</a>', '#9e9eff', '#121212', false],
+            'select as a popover' => ['<select popover><option id="t">x</option></select>', '#ffffff', '#6b6b6b'],
         ];
     }
 
@@ -2885,6 +2869,7 @@ class CssParserTest extends TestCase
             'different in a layer and outside' => [$no.'@layer a{'.self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
             'the same in two layers, then changed in one' => ['@layer a,b;@layer a{'.$no.'}@layer b{'.$no.self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
             'different in two layers, then repeated' => ['@layer a,b;@layer b{'.$no.'}@layer a{'.self::property(initial: '#eeeeee').self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
+            'the same behind an undecidable @supports in another layer, then changed' => ['@layer a,b;@layer a{'.$no.'}@supports (hyphens:auto){@layer b{'.$no.'}}@layer a{'.self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
             'behind an undecidable @supports, then in another layer' => ['@layer a{@supports (hyphens:auto){'.self::property(initial: '#eeeeee').'}}'.$no.$use, '#111111', true],
             'a CSS-wide keyword in the syntax' => [self::property(syntax: '"<color> | inherit"').$red.$use, '#ff0000'],
             'initial in the syntax' => [self::property(syntax: '"<color> | Initial"').$red.$use, '#ff0000'],

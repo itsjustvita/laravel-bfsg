@@ -1609,8 +1609,7 @@ class CssParser
     /**
      * Declarations of a block (or style attribute): names lowercased, `!important` detected and stripped,
      * `;` inside parentheses or quotes (data URIs, url()) does not split, nested blocks are skipped. An invalid
-     * `color-scheme` is dropped, as in a browser: an earlier or lighter declaration applies. A `background` removes the
-     * colour and the image declared before it.
+     * `color-scheme` is dropped, as in a browser: an earlier or lighter declaration applies.
      *
      * @return array<string, array{value: string, important: bool}>
      */
@@ -1645,14 +1644,6 @@ class CssParser
 
             if (isset($properties[$name]) && $properties[$name]['important'] && ! $important) {
                 continue;
-            }
-
-            if ($name === 'background') {
-                foreach (['background-color', 'background-image'] as $longhand) { // reset by the shorthand
-                    if (isset($properties[$longhand]) && ($important || ! $properties[$longhand]['important'])) {
-                        unset($properties[$longhand]);
-                    }
-                }
             }
 
             $properties[$name] = ['value' => $value, 'important' => $important];
@@ -3218,6 +3209,8 @@ class CssParser
         if ($this->undecided || str_contains($block, '{')) {
             if ($registration !== $before) {
                 $this->undecidedRegistrations[$name] = ($this->undecidedRegistrations[$name] ?? $layer) === $layer ? $layer : false;
+            } elseif ($this->registrationLayers[$name] !== $layer) {
+                $this->registrationLayers[$name] = false;
             }
 
             return;
@@ -5576,16 +5569,15 @@ class CssParser
      */
     private function ownColours(DOMElement $element, string $key): array
     {
-        $kind = match (true) {
-            $element->hasAttribute('popover') => 'canvas',
-            default => match (Element::tag($element)) {
-                'a' => Element::declares($element, 'href') ? 'link' : null,
-                'button', 'select' => 'button',
-                'input', 'textarea' => 'field',
-                'dialog' => 'canvas',
-                'mark' => 'mark',
-                default => null,
-            },
+        $popover = $element->hasAttribute('popover') ? 'canvas' : null;
+        $kind = match (Element::tag($element)) {
+            'a' => Element::declares($element, 'href') ? 'link' : $popover, // a link and a select keep their own as a popover
+            'select' => 'button',
+            'button' => $popover ?? 'button',
+            'input', 'textarea' => $popover ?? 'field',
+            'dialog' => 'canvas',
+            'mark' => $popover ?? 'mark',
+            default => $popover,
         };
 
         if ($kind === null) {
@@ -5700,7 +5692,7 @@ class CssParser
     }
 
     /**
-     * The value of whichever of a longhand and its shorthand wins the cascade for the element (the longhand on a tie: parseProperties() removes one before its `background`),
+     * The value of whichever of a longhand and its shorthand wins the cascade for the element (the longhand on a tie),
      * and whether it is the shorthand; null when neither is declared.
      *
      * @return array{0: string, 1: bool}|null

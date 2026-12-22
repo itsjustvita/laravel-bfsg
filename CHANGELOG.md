@@ -27,7 +27,6 @@ A minor release about contrast on real Laravel pages: class-based dark mode (Tai
 - Contrast: an escaped quote in a class name (Flux and Tailwind arbitrary variants such as `[&>[data-slot="content"]]`) no longer hides the rest of the stylesheet. In the Livewire starter kit almost a third of the CSS was lost.
 - Contrast: specificity follows the specification: `:where()` counts nothing, `:is()`, `:not()` and `:has()` count their heaviest argument, `:nth-child(… of S)` counts S.
 - Contrast: `var()` no longer glues the substituted value to its neighbours (`var(--from)var(--position)` became `#0000%`).
-- Contrast: a `background` after `background-color` or `background-image` in the same block resets them, as in the browser. The colour before it counted.
 - Contrast: `rgb(1 2 3 4)`, four channels without commas or a slash, is no valid colour.
 - Contrast: nested CSS resolves `&` after the start of a selector to the whole parent (`.card .title { .dark & { … } }`), and `&` below a list of selectors has the specificity of the heaviest one.
 - Selectors: the values of attributes that HTML compares case-insensitively (`type`, `dir`, `lang` and others) match whatever their case; escapes in quoted attribute values are decoded.
