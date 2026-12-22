@@ -88,7 +88,7 @@ class UrlFetcher
         }
 
         if ($response['status'] < 200 || $response['status'] >= 300) {
-            throw FetchFailed::status($current, $response['status']);
+            throw FetchFailed::status($current, $response['status'], $response['cause'] ?? null);
         }
 
         if (! $this->isHtml($response['contentType'])) {
@@ -452,7 +452,7 @@ class UrlFetcher
 
     /**
      * @param  list<string>  $pin  CURLOPT_RESOLVE entries for a remote request
-     * @return array{status: int, location: ?string, contentType: string, body: string, warnings: list<string>}
+     * @return array{status: int, location: ?string, contentType: string, body: string, cause?: ?string, warnings: list<string>}
      */
     private function request(string $url, AuthenticatedHttpClient $client, FetchOptions $options, bool $viaKernel, int $maxBytes, array $pin = [], string $accept = 'text/html,application/xhtml+xml'): array
     {

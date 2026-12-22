@@ -8,8 +8,11 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Context\Repository;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Http;
 use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
@@ -181,6 +184,144 @@ class UrlFetcherTest extends TestCase
         $this->assertSame(404, $this->failure('/nope')->status);
         $this->assertStringContainsString('application/json', $this->failure('/api')->getMessage());
         $this->assertSame(self::PAGE, $this->fetcher()->fetch('/stream')->html);
+    }
+
+    // Without an exception on the response there is no cause to name (D7): these messages stay as they are.
+    public function test_failures_without_a_known_cause_keep_their_message(): void
+    {
+        config()->set('app.debug', true);
+        Http::fake(['https://example.com/boom' => Http::response('Server Error', 500)]);
+        $this->app['router']->get('/plain', fn () => response('x', 500));
+        $this->app['router']->get('/teapot', fn () => abort(418, 'No coffee'));
+
+        foreach (['/plain' => 500, '/nope' => 404, '/teapot' => 418] as $path => $status) {
+            $this->assertSame("Fetching http://localhost{$path} failed with HTTP {$status}.", $this->failure($path)->getMessage());
+        }
+
+        $this->assertSame('Fetching https://example.com/boom failed with HTTP 500.', $this->failure('https://example.com/boom')->getMessage());
+    }
+
+    public function test_an_in_process_server_error_names_its_exception(): void
+    {
+        $this->app['router']->get('/boom', fn () => throw new \RuntimeException('Price list '.base_path('data/prices.csv').' is missing'));
+        $line = __LINE__ - 1;
+
+        config()->set('app.debug', true);
+        $failure = $this->failure('/boom');
+        $this->assertSame('RuntimeException: Price list data/prices.csv is missing ('.__FILE__.':'.$line.')', $failure->cause);
+        $this->assertSame('Fetching http://localhost/boom failed with HTTP 500. Cause: '.$failure->cause, $failure->getMessage());
+        $this->assertSame(500, $failure->status);
+
+        // As on the page Laravel renders, the message of the exception is for debug mode only
+        config()->set('app.debug', false);
+        $this->assertSame(
+            'Fetching http://localhost/boom failed with HTTP 500. Cause: RuntimeException; the application\'s log has the details.',
+            $this->failure('/boom')->getMessage(),
+        );
+    }
+
+    public function test_the_cause_of_a_failing_view_is_the_exception_below_the_view_exceptions(): void
+    {
+        $views = storage_path('framework/bfsg-views-'.bin2hex(random_bytes(4)));
+        mkdir($views, 0777, true);
+        file_put_contents($views.'/outer.blade.php', "<main>\n@include('inner')\n</main>");
+        file_put_contents($views.'/inner.blade.php', "<p>\n@php(throw new \\DomainException('No widget'))\n</p>");
+
+        try {
+            config()->set('view.compiled', $views);
+            $this->app->forgetInstance('blade.compiler');
+            $this->app->forgetInstance('view.engine.resolver');
+            $this->app->forgetInstance('view');
+            Facade::clearResolvedInstances();
+            $this->app['view']->addLocation($views);
+            $this->app['router']->get('/widget', fn () => view('outer'));
+
+            config()->set('app.debug', true);
+            $this->assertMatchesRegularExpression('~ Cause: DomainException: No widget \(storage/framework/'.basename($views).'/\w+\.php:2\)$~', $this->failure('/widget')->getMessage());
+
+            config()->set('app.debug', false);
+            $this->assertStringEndsWith(' Cause: DomainException; the application\'s log has the details.', $this->failure('/widget')->getMessage());
+        } finally {
+            array_map(unlink(...), glob($views.'/*') ?: []);
+            rmdir($views);
+        }
+    }
+
+    public function test_the_cause_of_a_failing_query_shows_neither_sql_nor_bindings(): void
+    {
+        $this->app['router']->get('/query', fn () => DB::select('select * from bfsg_missing where token = ?', ['s3cret']));
+
+        config()->set('app.debug', true);
+        $message = $this->failure('/query')->getMessage();
+        $this->assertStringContainsString(' Cause: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing (', $message);
+        $this->assertStringNotContainsString('s3cret', $message);
+        $this->assertStringNotContainsStringIgnoringCase('select', $message);
+
+        config()->set('app.debug', false);
+        $this->assertStringEndsWith(' Cause: Illuminate\Database\QueryException; the application\'s log has the details.', $this->failure('/query')->getMessage());
+    }
+
+    public function test_the_cause_is_one_safe_line_of_bounded_length(): void
+    {
+        config()->set('app.debug', true);
+        $this->app['router']->get('/hostile', fn () => throw new \RuntimeException("\e[31mred\e[0m\r\n::error::x\u{202E}\u{2028}\xFF".str_repeat('long ', 1000)));
+        $this->app['router']->get('/silent', fn () => throw new \RuntimeException);
+
+        $cause = (string) $this->failure('/hostile')->cause;
+        $this->assertDoesNotMatchRegularExpression('/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{202A}-\x{202E}]/u', $cause);
+        $this->assertStringStartsWith('RuntimeException: [31mred[0m ::error::x ?long long', $cause);
+        $this->assertSame(200, mb_strlen(substr($cause, strlen('RuntimeException: '), strrpos($cause, ' (') - strlen('RuntimeException: '))));
+
+        $this->assertStringStartsWith('RuntimeException ('.__FILE__, (string) $this->failure('/silent')->cause, 'no message');
+    }
+
+    // The name PHP gives an anonymous class holds a null byte and the path of its file.
+    public function test_the_cause_never_shows_the_path_of_an_anonymous_exception_class(): void
+    {
+        config()->set('app.debug', false);
+        $this->app['router']->get('/anonymous', fn () => throw new class('boom') extends \RuntimeException {});
+
+        $this->assertStringEndsWith(' Cause: RuntimeException@anonymous; the application\'s log has the details.', $this->failure('/anonymous')->getMessage());
+    }
+
+    public function test_the_exception_does_not_outlive_the_fetch(): void
+    {
+        config()->set('app.debug', true);
+        // In unit tests Laravel itself keeps every logged exception (FoundationServiceProvider, LoggedExceptionCollection)
+        $this->app['events']->forget(MessageLogged::class);
+        $thrown = null;
+        $this->app['router']->get('/boom', function () use (&$thrown) {
+            $exception = new \RuntimeException('boom');
+            $thrown = \WeakReference::create($exception);
+
+            throw $exception;
+        });
+
+        $failure = $this->failure('/boom');
+        gc_collect_cycles();
+
+        $this->assertNull($thrown?->get());
+        $this->assertNull($failure->getPrevious());
+        $this->assertStringContainsString('boom', (string) $failure->cause);
+    }
+
+    public function test_a_failing_stylesheet_does_not_show_its_cause(): void
+    {
+        config()->set('app.debug', true);
+        $this->app['router']->get('/page', fn () => response('<html><head><link rel="stylesheet" href="/theme.css"></head><body></body></html>'));
+        $this->app['router']->get('/theme.css', fn () => throw new \RuntimeException('theme secret'));
+
+        $page = $this->fetcher()->fetch('/page');
+
+        $this->assertStringNotContainsString('theme secret', $page->html.implode(' ', $page->warnings));
+    }
+
+    public function test_a_cause_is_redacted_like_the_message(): void
+    {
+        $failure = FetchFailed::status('https://deploy:s3cret@shop.test/', 500, 'RuntimeException: https://deploy:s3cret@shop.test/ failed');
+
+        $this->assertSame('RuntimeException: https://shop.test/ failed', $failure->cause);
+        $this->assertSame('Fetching https://shop.test/ failed with HTTP 500. Cause: RuntimeException: https://shop.test/ failed', $failure->getMessage());
     }
 
     public function test_same_origin_stylesheets_are_inlined_in_place(): void

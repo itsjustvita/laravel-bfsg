@@ -8,12 +8,16 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\View\ViewException;
+use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use ReflectionFunction;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * Requests pages of the running application through its HTTP kernel instead of a web server: no `php -S`,
@@ -33,9 +37,12 @@ class InProcessFetcher
 {
     public const SKIP_ATTRIBUTE = 'bfsg.in_process';
 
+    /** Longest exception message (in characters) a cause shows; a longer one ends in "…". */
+    private const MAX_CAUSE_MESSAGE = 200;
+
     public function __construct(private Application $app) {}
 
-    /** @return array{status: int, location: ?string, contentType: string, body: string, warnings: list<string>} */
+    /** @return array{status: int, location: ?string, contentType: string, body: string, cause: ?string, warnings: list<string>} */
     public function get(string $url, ?Authenticatable $user = null, ?string $guard = null, string $accept = 'text/html,application/xhtml+xml'): array
     {
         $request = $this->request($url, $accept);
@@ -67,6 +74,7 @@ class InProcessFetcher
                 'location' => $response->headers->get('Location'),
                 'contentType' => (string) $response->headers->get('Content-Type', ''),
                 'body' => $response instanceof StreamedResponse ? $capture->body($response->sendContent(...)) : $this->body($response),
+                'cause' => $this->cause($response),
             ];
         } finally {
             try {
@@ -279,6 +287,38 @@ class InProcessFetcher
         $contents = file_get_contents($file);
 
         return $contents === false ? null : $contents;
+    }
+
+    /**
+     * The exception behind a server error, which Laravel's handler leaves on the response, as one line without control
+     * characters; null for any other response. View exceptions stand for the one thrown in the view. The message and the
+     * place are for debug mode, where Laravel shows them on the page as well: without it the class alone is named. The
+     * message of a query exception holds the SQL with its bindings, so that of the driver takes its place. Only the text
+     * leaves the fetch, never the exception.
+     */
+    private function cause(Response $response): ?string
+    {
+        $exception = $response->getStatusCode() >= 500 ? ($response->exception ?? null) : null;
+
+        if (! $exception instanceof Throwable) {
+            return null;
+        }
+
+        while ($exception instanceof ViewException && $exception->getPrevious() !== null) {
+            $exception = $exception->getPrevious();
+        }
+
+        // Not ::class: the name of an anonymous class holds the path of its file
+        $class = get_debug_type($exception);
+
+        if (! $this->app->make('config')->get('app.debug')) {
+            return $class."; the application's log has the details.";
+        }
+
+        $line = fn (string $text): string => trim((string) preg_replace('/\s+/u', ' ', Sanitizer::terminal(str_replace($this->app->basePath().'/', '', $text))));
+        $message = Sanitizer::truncate($line($exception instanceof QueryException ? (string) $exception->getPrevious()?->getMessage() : $exception->getMessage()), self::MAX_CAUSE_MESSAGE);
+
+        return $class.($message === '' ? '' : ': '.$message).' ('.$line($exception->getFile()).':'.$exception->getLine().')';
     }
 
     /** The body of a response that is not streamed (OutputCapture reads streamed ones). */

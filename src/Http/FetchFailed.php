@@ -6,8 +6,9 @@ use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use RuntimeException;
 
 /**
- * A page could not be fetched as HTML; `status` is the final HTTP status when there was one. Credentials in the URL
- * (`user:pass@`) are removed from `url` and the message.
+ * A page could not be fetched as HTML; `status` is the final HTTP status when there was one, `cause` what a page of this
+ * application died of (InProcessFetcher), as the message shows it. Credentials in the URL (`user:pass@`) are removed from
+ * `url`, `cause` and the message.
  */
 final class FetchFailed extends RuntimeException
 {
@@ -16,9 +17,12 @@ final class FetchFailed extends RuntimeException
 
     public readonly string $url;
 
-    public function __construct(string $message, string $url, public readonly ?int $status = null)
+    public readonly ?string $cause;
+
+    public function __construct(string $message, string $url, public readonly ?int $status = null, ?string $cause = null)
     {
         $this->url = UrlFetcher::redact($url);
+        $this->cause = $cause === null ? null : str_replace($url, $this->url, $cause);
 
         parent::__construct($url === $this->url ? $message : str_replace($url, $this->url, $message));
     }
@@ -64,9 +68,9 @@ final class FetchFailed extends RuntimeException
         return new self("The host {$host} does not resolve to any address.", $url);
     }
 
-    public static function status(string $url, int $status): self
+    public static function status(string $url, int $status, ?string $cause = null): self
     {
-        return new self("Fetching {$url} failed with HTTP {$status}.", $url, $status);
+        return new self("Fetching {$url} failed with HTTP {$status}.".($cause === null ? '' : " Cause: {$cause}"), $url, $status, $cause);
     }
 
     public static function notHtml(string $url, string $contentType): self

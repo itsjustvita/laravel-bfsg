@@ -139,6 +139,22 @@ class CommandsTest extends TestCase
         }
     }
 
+    public function test_an_in_process_server_error_names_its_cause_on_stderr(): void
+    {
+        $this->app['router']->get('/boom', fn () => throw new \RuntimeException("Mail <info>host</info> \e[2J unknown"));
+
+        config()->set('app.debug', true);
+        [$exitCode, $output] = $this->check(['url' => '/boom']);
+        $this->assertSame(2, $exitCode);
+        $this->assertStringContainsString('Fetching http://localhost/boom failed with HTTP 500. Cause: RuntimeException: Mail <info>host</info> [2J unknown (', $output->stderr());
+        $this->assertSame('', $output->stdout());
+
+        config()->set('app.debug', false);
+        [, $output] = $this->check(['url' => '/boom']);
+        $this->assertStringContainsString('Cause: RuntimeException; the application\'s log has the details.', $output->stderr());
+        $this->assertStringNotContainsString('Mail', $output->stderr());
+    }
+
     public function test_a_relative_url_with_an_invalid_app_url_names_app_url(): void
     {
         config()->set('app.url', 'myapp.test');

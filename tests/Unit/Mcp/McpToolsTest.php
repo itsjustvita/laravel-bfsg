@@ -254,6 +254,23 @@ class McpToolsTest extends TestCase
         Exceptions::assertNothingReported();
     }
 
+    public function test_the_cause_of_an_in_process_server_error_is_shown_in_one_piece(): void
+    {
+        // The URL is shortened, the error text is not cut inside the cause
+        $path = '/boom/'.str_repeat('b', 200);
+        $this->app['router']->get($path, fn () => throw new RuntimeException(str_repeat('m', 180).' at mysql://root:hunter2@db.internal/app'));
+
+        config()->set('app.debug', true);
+        $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => $path])->assertHasErrors(['failed with HTTP 500. Cause: RuntimeException: mmm'])->text();
+        $this->assertStringEndsWith('('.__FILE__.':'.(__LINE__ - 4).')', $text);
+        $this->assertStringNotContainsString('hunter2', $text);
+        $this->assertStringNotContainsString(str_repeat('b', 121), $text);
+
+        config()->set('app.debug', false);
+        $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => $path])->text();
+        $this->assertStringEndsWith('failed with HTTP 500. Cause: RuntimeException; the application\'s log has the details.', $text);
+    }
+
     public function test_analyze_html_rejects_html_larger_than_5_mib_before_parsing(): void
     {
         // R10: pasted HTML gets the size limit of fetched pages

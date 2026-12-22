@@ -38,7 +38,8 @@ trait ToolHelpers
         try {
             return $handler();
         } catch (FetchFailed $e) {
-            return Response::error(self::cleanError($e->getMessage()));
+            // The cause of a server error is bounded where it is made: it comes on top, so that it is not cut
+            return Response::error(self::cleanError($e->getMessage(), self::MAX_ERROR_LENGTH + mb_strlen((string) $e->cause, 'UTF-8')));
         } catch (Throwable $e) {
             try {
                 report($e);
@@ -71,7 +72,7 @@ trait ToolHelpers
      * (Sanitizer::terminal), credentials removed from every URL in it (UrlFetcher::redact; exception messages from
      * Guzzle or a database driver can carry them), each URL and the whole text shortened.
      */
-    protected static function cleanError(string $message): string
+    protected static function cleanError(string $message, int $max = self::MAX_ERROR_LENGTH): string
     {
         $message = Sanitizer::terminal($message);
         $message = preg_replace_callback(
@@ -80,7 +81,7 @@ trait ToolHelpers
             $message,
         ) ?? $message;
 
-        return Sanitizer::truncate($message, self::MAX_ERROR_LENGTH);
+        return Sanitizer::truncate($message, $max);
     }
 
     /**
