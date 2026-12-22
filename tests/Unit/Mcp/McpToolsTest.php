@@ -268,7 +268,7 @@ class McpToolsTest extends TestCase
 
         config()->set('app.debug', false);
         $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => $path])->text();
-        $this->assertStringEndsWith('failed with HTTP 500. Cause: RuntimeException; the application\'s log has the details.', $text);
+        $this->assertStringEndsWith('failed with HTTP 500. Cause: RuntimeException; see the application\'s log.', $text);
     }
 
     public function test_the_cause_is_redacted_before_it_is_shortened(): void

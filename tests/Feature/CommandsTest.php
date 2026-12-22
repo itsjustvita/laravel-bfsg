@@ -151,7 +151,7 @@ class CommandsTest extends TestCase
 
         config()->set('app.debug', false);
         [, $output] = $this->check(['url' => '/boom']);
-        $this->assertStringContainsString('Cause: RuntimeException; the application\'s log has the details.', $output->stderr());
+        $this->assertStringContainsString('Cause: RuntimeException; see the application\'s log.', $output->stderr());
         $this->assertStringNotContainsString('Mail', $output->stderr());
     }
 

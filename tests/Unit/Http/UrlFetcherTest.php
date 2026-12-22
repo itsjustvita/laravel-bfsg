@@ -219,43 +219,31 @@ class UrlFetcherTest extends TestCase
         // As on the page Laravel renders, the message of the exception is for debug mode only
         config()->set('app.debug', false);
         $this->assertSame(
-            'Fetching http://localhost/boom failed with HTTP 500. Cause: RuntimeException; the application\'s log has the details.',
+            'Fetching http://localhost/boom failed with HTTP 500. Cause: RuntimeException; see the application\'s log.',
             $this->failure('/boom')->getMessage(),
         );
     }
 
-    // Laravel does not log every exception (abort(), dontReport()): the log is named only for one it reports.
-    public function test_without_debug_mode_the_log_is_named_only_for_a_reported_exception(): void
+    // abort() is not logged. The handler is not asked: shouldReport() would count against the application's throttling.
+    public function test_without_debug_mode_the_log_is_named_except_for_abort(): void
     {
         config()->set('app.debug', false);
         $this->app['router']->get('/down', fn () => abort(503, 'Down since 10:00'));
         $this->app['router']->get('/boom', fn () => throw new \RuntimeException('boom'));
-        $this->app['router']->get('/ignored', fn () => throw new \DomainException('boom'));
-        $this->app->make(ExceptionHandler::class)->dontReport(\DomainException::class);
+        $asked = 0;
+        $this->app->make(ExceptionHandler::class)->throttleUsing(function (\Throwable $e) use (&$asked) {
+            $asked++;
+
+            return null;
+        });
 
         $this->assertSame(
             'Fetching http://localhost/down failed with HTTP 503. Cause: Symfony\Component\HttpKernel\Exception\HttpException.',
             $this->failure('/down')->getMessage(),
         );
-        $this->assertStringEndsWith(' Cause: DomainException.', $this->failure('/ignored')->getMessage());
-        $this->assertStringEndsWith(' Cause: RuntimeException; the application\'s log has the details.', $this->failure('/boom')->getMessage());
-    }
-
-    public function test_a_handler_that_cannot_tell_what_it_reports_keeps_the_reference_to_the_log(): void
-    {
-        config()->set('app.debug', false);
-        $this->app['router']->get('/down', fn () => abort(503));
-        $this->app->instance(ExceptionHandler::class, new class
-        {
-            public function report(\Throwable $e): void {}
-
-            public function render(mixed $request, \Throwable $e): Response
-            {
-                return new Response('Down', 503);
-            }
-        });
-
-        $this->assertStringEndsWith('\HttpException; the application\'s log has the details.', $this->failure('/down')->getMessage());
+        $this->assertSame(0, $asked);
+        $this->assertStringEndsWith(' Cause: RuntimeException; see the application\'s log.', $this->failure('/boom')->getMessage());
+        $this->assertSame(1, $asked, 'only by the report itself');
     }
 
     public function test_the_cause_of_a_failing_view_is_the_exception_below_the_view_exceptions(): void
@@ -268,13 +256,11 @@ class UrlFetcherTest extends TestCase
         $this->withViews($views, function (string $path) {
             // The template, not the compiled file: that name is a hash and its lines are others
             config()->set('app.debug', true);
-            $this->assertStringEndsWith(" Cause: DomainException: No widget (View: none) ({$path}/inner.blade.php)", $this->failure('/inner')->getMessage());
-            $this->assertStringEndsWith(" Cause: DomainException: No widget (View: none) ({$path}/inner.blade.php)", $this->failure('/outer')->getMessage());
+            $this->assertStringEndsWith(" Cause: DomainException: No widget (View: none) (view {$path}/inner.blade.php)", $this->failure('/inner')->getMessage());
+            $this->assertStringEndsWith(" Cause: DomainException: No widget (View: none) (view {$path}/inner.blade.php)", $this->failure('/outer')->getMessage());
 
-            // The handler gets, and reports, the view exception: what it does with a DomainException does not matter
             config()->set('app.debug', false);
-            $this->app->make(ExceptionHandler::class)->dontReport(\DomainException::class);
-            $this->assertStringEndsWith(' Cause: DomainException; the application\'s log has the details.', $this->failure('/outer')->getMessage());
+            $this->assertStringEndsWith(' Cause: DomainException; see the application\'s log.', $this->failure('/outer')->getMessage());
         });
     }
 
@@ -284,10 +270,11 @@ class UrlFetcherTest extends TestCase
 
         $this->withViews($views, function (string $path) {
             config()->set('app.debug', true);
-            $this->assertStringEndsWith(
-                " Cause: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing ({$path}/prices.blade.php)",
-                $this->failure('/prices')->getMessage(),
-            );
+            $message = $this->failure('/prices')->getMessage();
+            $this->assertStringContainsString(' Cause: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing (', $message);
+            $this->assertMatchesRegularExpression('~/Connection\.php:\d+, view '.preg_quote($path).'/prices\.blade\.php\)$~', $message, 'thrown in a class: its place and the view');
+            $this->assertStringNotContainsString('s3cret', $message);
+            $this->assertStringNotContainsStringIgnoringCase('select', $message);
         });
     }
 
@@ -342,7 +329,7 @@ class UrlFetcherTest extends TestCase
         $this->assertStringNotContainsStringIgnoringCase('select', $message);
 
         config()->set('app.debug', false);
-        $this->assertStringEndsWith(' Cause: Illuminate\Database\QueryException; the application\'s log has the details.', $this->failure('/query')->getMessage());
+        $this->assertStringEndsWith(' Cause: Illuminate\Database\QueryException; see the application\'s log.', $this->failure('/query')->getMessage());
     }
 
     public function test_the_cause_is_one_safe_line_of_bounded_length(): void
@@ -385,7 +372,7 @@ class UrlFetcherTest extends TestCase
         config()->set('app.debug', false);
         $this->app['router']->get('/anonymous', fn () => throw new class('boom') extends \RuntimeException {});
 
-        $this->assertStringEndsWith(' Cause: RuntimeException@anonymous; the application\'s log has the details.', $this->failure('/anonymous')->getMessage());
+        $this->assertStringEndsWith(' Cause: RuntimeException@anonymous; see the application\'s log.', $this->failure('/anonymous')->getMessage());
     }
 
     public function test_the_exception_does_not_outlive_the_fetch(): void
