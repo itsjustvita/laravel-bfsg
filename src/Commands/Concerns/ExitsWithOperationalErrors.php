@@ -2,6 +2,7 @@
 
 namespace ItsJustVita\LaravelBfsg\Commands\Concerns;
 
+use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
@@ -21,7 +22,7 @@ trait ExitsWithOperationalErrors
             return parent::run($input, $output);
         } catch (ConsoleException $e) {
             $stderr = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
-            $stderr->writeln('<error>'.self::escape($e->getMessage()).'</error>');
+            $stderr->writeln('<error>'.self::escape(Sanitizer::redactUrls($e->getMessage())).'</error>');
 
             return self::OPERATIONAL_ERROR;
         }

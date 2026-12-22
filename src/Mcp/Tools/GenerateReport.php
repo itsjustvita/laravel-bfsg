@@ -9,10 +9,12 @@ use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Mcp\Tools\Concerns\ToolHelpers;
 use ItsJustVita\LaravelBfsg\Persistence\ReportRepository;
 use ItsJustVita\LaravelBfsg\Reports\ReportGenerator;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
+use PDOException;
 use Throwable;
 
 #[IsOpenWorld]
@@ -76,14 +78,14 @@ class GenerateReport extends Tool
                     $payload['report'] = $report->render();
                 }
             } catch (Throwable $e) {
-                return Response::error('Could not generate the report: '.self::cleanError($e->getMessage()));
+                return Response::error('Could not generate the report: '.self::cleanError(ExceptionMessage::of($e)));
             }
 
             if ($request->get('save') === true) {
                 try {
                     $payload['report_id'] = app(ReportRepository::class)->store($result, ['source' => 'mcp'])->id;
                 } catch (Throwable $e) {
-                    $payload['save_error'] = 'Could not store the report: '.self::cleanError($e->getMessage());
+                    $payload['save_error'] = 'Could not store the report: '.self::cleanError(ExceptionMessage::of($e)).($e instanceof PDOException ? '. '.self::MIGRATE_HINT : '');
                 }
             }
 

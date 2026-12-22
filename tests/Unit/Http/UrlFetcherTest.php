@@ -6,6 +6,9 @@ use GuzzleHttp\Handler\ProxyEnvironment;
 use GuzzleHttp\ProxyOptions;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\LostConnectionException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -36,6 +39,7 @@ use ItsJustVita\LaravelBfsg\Violation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\VarDumper\VarDumper;
 
 class UrlFetcherTest extends TestCase
@@ -272,7 +276,7 @@ class UrlFetcherTest extends TestCase
         $this->withViews($views, function (string $path) {
             config()->set('app.debug', true);
             $message = $this->failure('/prices')->getMessage();
-            $this->assertStringContainsString(' Cause: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing (', $message);
+            $this->assertStringContainsString(' Cause: Illuminate\Database\QueryException: SQLSTATE[HY000], driver code 1 (', $message);
             $this->assertMatchesRegularExpression('~/Connection\.php:\d+, view '.preg_quote($path).'/prices\.blade\.php\)$~', $message, 'thrown in a class: its place and the view');
             $this->assertStringNotContainsString('s3cret', $message);
             $this->assertStringNotContainsStringIgnoringCase('select', $message);
@@ -325,12 +329,67 @@ class UrlFetcherTest extends TestCase
 
         config()->set('app.debug', true);
         $message = $this->failure('/query')->getMessage();
-        $this->assertStringContainsString(' Cause: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing (', $message);
+        $this->assertStringContainsString(' Cause: Illuminate\Database\QueryException: SQLSTATE[HY000], driver code 1 (', $message);
         $this->assertStringNotContainsString('s3cret', $message);
         $this->assertStringNotContainsStringIgnoringCase('select', $message);
 
         config()->set('app.debug', false);
         $this->assertStringEndsWith(' Cause: Illuminate\Database\QueryException; see the application\'s log.', $this->failure('/query')->getMessage());
+    }
+
+    // The message of a query exception, or a part of it, is often handed on: by Laravel itself for a deadlock.
+    public function test_the_cause_of_a_wrapped_query_exception_shows_neither_sql_nor_bindings(): void
+    {
+        $wrappers = [
+            'deadlock' => fn (QueryException $e) => new DeadlockException($e->getMessage(), 0, $e),
+            'lost' => fn (QueryException $e) => new LostConnectionException($e->getMessage(), 0, $e),
+            'import' => fn (QueryException $e) => new \RuntimeException('Import failed: '.$e->getMessage(), 0, $e),
+            'pdo' => fn (QueryException $e) => $e->getPrevious(),
+            'http' => fn (QueryException $e) => new HttpException(500, 'No row for s3cret', $e),
+        ];
+        $causes = [
+            'deadlock' => 'Illuminate\Database\DeadlockException: SQLSTATE[HY000], driver code 1',
+            'lost' => 'Illuminate\Database\LostConnectionException: caused by Illuminate\Database\QueryException, SQLSTATE[HY000], driver code 1',
+            'import' => 'RuntimeException: caused by Illuminate\Database\QueryException, SQLSTATE[HY000], driver code 1',
+            'pdo' => 'PDOException: SQLSTATE[HY000], driver code 1',
+            'http' => 'Symfony\Component\HttpKernel\Exception\HttpException: caused by Illuminate\Database\QueryException, SQLSTATE[HY000], driver code 1',
+        ];
+        $views = [];
+
+        foreach ($wrappers as $name => $wrap) {
+            $fail = function () use ($wrap): never {
+                try {
+                    DB::select('select * from bfsg_missing where token = ?', ['s3cret']);
+                } catch (QueryException $e) {
+                    throw $wrap($e);
+                }
+
+                $this->fail('the query did not fail');
+            };
+            $this->app->instance("bfsg.fail.{$name}", $fail);
+            $this->app['router']->get("/{$name}", $fail);
+            $this->app['router']->get("/late/{$name}", fn () => response()->stream($fail));
+            $views["view-{$name}"] = "<p>\n@php(app('bfsg.fail.{$name}')())\n</p>";
+        }
+
+        config()->set('app.debug', true);
+
+        $this->withViews($views, function (string $path) use ($causes) {
+            foreach ($causes as $name => $cause) {
+                foreach (["/{$name}" => ' failed with HTTP 500. Cause: ', "/late/{$name}" => ' failed: ', "/view-{$name}" => ' failed with HTTP 500. Cause: '] as $url => $prefix) {
+                    $message = $this->failure($url)->getMessage();
+
+                    $this->assertStringContainsString($prefix.$cause.' (', $message, $url);
+                    $this->assertStringNotContainsString('s3cret', $message, $url);
+                    $this->assertStringNotContainsString('bfsg_missing', $message, $url);
+
+                    // Laravel does not wrap an HttpException thrown in a view
+                    if (str_starts_with($url, '/view-') && $name !== 'http') {
+                        $this->assertStringEndsWith("view {$path}{$url}.blade.php)", $message);
+                    }
+                }
+            }
+        });
     }
 
     public function test_the_cause_is_one_safe_line_of_bounded_length(): void
@@ -430,6 +489,40 @@ class UrlFetcherTest extends TestCase
         }
     }
 
+    public function test_an_invalid_url_is_named_without_its_credentials(): void
+    {
+        $failure = $this->failure('https://user:s3cret/x@example.com/page');
+
+        $this->assertSame('Invalid URL: https://example.com/page (expected an http(s) URL or a path of this application).', $failure->getMessage());
+        $this->assertStringNotContainsString('s3cret', $failure->url);
+    }
+
+    public function test_stylesheets_are_named_without_credentials(): void
+    {
+        config()->set('bfsg.fetch.max_stylesheet_bytes', 60);
+        config()->set('bfsg.fetch.max_stylesheets', 5);
+        $links = ['https://user:s3cret@example.com/missing.css', '//user:s3cret@example.com/missing.css', 'https://user:s3cret@example.com/big.css', 'https://user:s3cret@example.com/page.css', 'https://user:s3cret/x@example.com/a.css', 'https://user:s3cret@example.com/import.css', 'https://user:s3cret@example.com/over.css'];
+        Http::fake(function (Request $request) use ($links) {
+            return match (parse_url($request->url(), PHP_URL_PATH)) {
+                '/page' => Http::response('<html><head>'.implode('', array_map(fn (string $href) => '<link rel="stylesheet" href="'.$href.'">', $links)).'</head><body></body></html>'),
+                '/big.css' => Http::response(str_repeat('p{}', 100)),
+                '/page.css' => Http::response('<html></html>', 200, ['Content-Type' => 'text/html']),
+                '/import.css' => Http::response('@import "https://me:s3cret@example.com/b.css";'),
+                default => Http::response('', 404),
+            };
+        });
+
+        $this->assertSame([
+            'Stylesheet https://example.com/missing.css could not be loaded.',
+            'Stylesheet //example.com/missing.css could not be loaded.',
+            'Stylesheet https://example.com/big.css was not inlined: larger than 60 bytes.',
+            'Stylesheet https://example.com/page.css could not be loaded: the server answered with text/html (an HTML page), not CSS.',
+            'Stylesheet https://example.com/a.css was not inlined: not a valid URL.',
+            'Stylesheet https://example.com/b.css (imported by https://example.com/import.css) was not inlined: more than 5 stylesheets.',
+            'Stylesheet https://example.com/over.css was not inlined: more than 5 stylesheets.',
+        ], $this->fetcher()->fetch('https://example.com/page')->warnings);
+    }
+
     public function test_a_cause_is_redacted_like_the_message(): void
     {
         $failure = FetchFailed::status('https://deploy:s3cret@shop.test/', 500, 'RuntimeException: https://deploy:s3cret@shop.test/ failed');
@@ -474,7 +567,7 @@ class UrlFetcherTest extends TestCase
         $this->assertNull($failure->getPrevious());
 
         $message = $this->failure('/late-query')->getMessage();
-        $this->assertStringStartsWith('Fetching http://localhost/late-query failed: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing (', $message);
+        $this->assertStringStartsWith('Fetching http://localhost/late-query failed: Illuminate\Database\QueryException: SQLSTATE[HY000], driver code 1 (', $message);
         $this->assertStringNotContainsString('s3cret', $message);
         $this->assertStringNotContainsStringIgnoringCase('select', $message);
     }

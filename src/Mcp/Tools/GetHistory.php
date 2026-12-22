@@ -5,6 +5,7 @@ namespace ItsJustVita\LaravelBfsg\Mcp\Tools;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use ItsJustVita\LaravelBfsg\Mcp\Tools\Concerns\ToolHelpers;
 use ItsJustVita\LaravelBfsg\Models\BfsgReport;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
@@ -40,7 +41,7 @@ class GetHistory extends Tool
 
                 $reports = $query->limit(max(1, min(100, (int) ($request->get('limit') ?? 20))))->get();
             } catch (Throwable $e) {
-                return Response::error('Database error: '.self::cleanError($e->getMessage()).'. Run php artisan migrate.');
+                return Response::error('Database error: '.self::cleanError(ExceptionMessage::of($e)).'. '.self::MIGRATE_HINT);
             }
 
             return $this->toolJson(['reports' => $reports->map(fn (BfsgReport $report) => [

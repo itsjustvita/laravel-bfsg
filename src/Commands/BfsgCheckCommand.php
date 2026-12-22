@@ -17,9 +17,11 @@ use ItsJustVita\LaravelBfsg\Http\UrlFetcher;
 use ItsJustVita\LaravelBfsg\Persistence\ReportRepository;
 use ItsJustVita\LaravelBfsg\Reports\ReportGenerator;
 use ItsJustVita\LaravelBfsg\Severity;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use ItsJustVita\LaravelBfsg\Support\Locale;
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use ItsJustVita\LaravelBfsg\Violation;
+use PDOException;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -134,7 +136,8 @@ class BfsgCheckCommand extends Command
 
             return $this->thresholdExceeded($result, $report, $failOn, $minScore) ? self::FAILURE : self::SUCCESS;
         } catch (Throwable $e) {
-            $message = ($userInfo ?? '') === '' ? $e->getMessage() : str_replace($userInfo.'@', '', $e->getMessage());
+            $message = ($e instanceof PDOException ? 'Database error: ' : '').ExceptionMessage::of($e);
+            $message = Sanitizer::redactUrls(($userInfo ?? '') === '' ? $message : str_replace($userInfo.'@', '', $message));
             $this->stderr()->writeln('<error>'.self::escape($message).'</error>');
 
             return self::OPERATIONAL_ERROR;
@@ -579,7 +582,7 @@ class BfsgCheckCommand extends Command
 
     private function status(string $message): void
     {
-        $this->stderr()->writeln('<comment>'.self::escape($message).'</comment>');
+        $this->stderr()->writeln('<comment>'.self::escape(Sanitizer::redactUrls($message)).'</comment>');
     }
 
     /**

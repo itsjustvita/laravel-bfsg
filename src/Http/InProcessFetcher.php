@@ -8,10 +8,10 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
-use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\View\ViewException;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use ReflectionFunction;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -312,9 +312,9 @@ class InProcessFetcher
      * the view, and name its template. The message and the place are for debug mode, where Laravel shows them on the page as
      * well: without it the class alone is named, with a reference to the log if the handler got the exception ($logged),
      * except for abort(), which Laravel does not log (the handler is not asked: its shouldReport() counts against the
-     * application's own throttling). The message of a query exception holds the SQL with its bindings, so that of the
-     * driver takes its place. Credentials in the URLs of a message are removed before it is shortened. Only the text leaves
-     * the fetch, never the exception.
+     * application's own throttling). A database error, or an exception around one, shows its codes in place of the message
+     * (ExceptionMessage), never SQL, bindings or the driver's text. Credentials in the URLs of a message are removed before
+     * it is shortened. Only the text leaves the fetch, never the exception.
      */
     private function describe(Throwable $exception, bool $logged): string
     {
@@ -332,7 +332,7 @@ class InProcessFetcher
             return $class.($logged && ! $exception instanceof HttpExceptionInterface ? "; see the application's log." : '.');
         }
 
-        $message = Sanitizer::truncate($this->line($exception instanceof QueryException ? (string) $exception->getPrevious()?->getMessage() : $exception->getMessage()), self::MAX_CAUSE_MESSAGE);
+        $message = Sanitizer::truncate($this->line(ExceptionMessage::of($exception)), self::MAX_CAUSE_MESSAGE);
         $place = $exception->getFile().':'.$exception->getLine();
 
         if ($view !== '') {

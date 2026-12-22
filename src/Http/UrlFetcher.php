@@ -9,6 +9,7 @@ use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\Utils as GuzzleUtils;
 use Illuminate\Http\Client\ConnectionException;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use Psr\Http\Message\UriInterface;
 use Throwable;
@@ -468,7 +469,7 @@ class UrlFetcher
             // Only a failed lookup (6), connect (7) or TLS handshake (35) is a connection problem; a timeout, a truncated body or a decoding error is not
             throw in_array(self::curlErrorNumber($e), [6, 7, 35], true) ? FetchFailed::connection($url, $e->getMessage()) : FetchFailed::error($url, $e->getMessage());
         } catch (Throwable $e) {
-            throw FetchFailed::error($url, $e->getMessage());
+            throw FetchFailed::error($url, ExceptionMessage::of($e));
         }
 
         return [

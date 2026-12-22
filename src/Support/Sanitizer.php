@@ -58,22 +58,41 @@ final class Sanitizer
     }
 
     /**
-     * $text without the user information of every absolute URL in it (of any scheme: `mysql://user:pass@host/db` too, and
-     * those inside or right behind another URL), each then shortened to $max code points if given. Always before the text
-     * itself is shortened: a cut between a password and its `@` would hide that it is one. Whatever precedes a scheme does
-     * not matter: `[31mhttps://…` is what terminal() leaves of a coloured URL. Linear: a run of scheme characters without
-     * `://` is skipped as a whole.
+     * $text without the user information of every absolute URL in it (of any scheme: `mysql://user:pass@host/db` too, those
+     * inside or right behind another URL, and `https:\/\/user:pass@host` as JSON writes it), each URL then shortened to $max
+     * code points if given. Always before the text itself is shortened: a cut between a password and its `@` would hide that
+     * it is one. Whatever precedes a scheme does not matter: `[31mhttps://…` is what terminal() leaves of a coloured URL.
+     *
+     * Behind `name:` everything up to the next `@` counts as the password, also `'`, `/`, `?` and `#`, which a DSN may hold
+     * unencoded. So `storage://bucket:key/logo@2x.png` becomes `storage://2x.png`: it does not differ from credentials.
+     * Digits are the port in an http(s) or ws(s) URL (`http://localhost:5173/@vite/client`), so a password of up to five
+     * digits before a `/`, `?` or `#` is not recognised there, and neither is a name without a password before one of them
+     * (`https://token/x@host` has the form of `https://a.test/@user`).
+     *
+     * Linear: what is read for one `://` ends before the next one. Where PCRE gives up (a password of a million characters),
+     * the text is `…`, not the unchecked one.
      */
     public static function redactUrls(string $text, ?int $max = null): string
     {
-        return (string) preg_replace_callback(
-            '~[a-z][a-z0-9+.\-]*+(?:(*SKIP)://[^\s"\'<>]++|(*SKIP)(*FAIL))~iu',
-            function (array $match) use ($max): string {
-                $url = (string) preg_replace('~://(?:[^/?#@]*+@)++~', '://', $match[0]);
+        // `://`, its slashes escaped any number of times; and the name before a colon (an apostrophe in it is not a closing quote)
+        $slashes = '(?:\\\\*+/){2}';
+        $separator = ':'.$slashes;
+        $name = '[^\s"\'<>/?#@:]*+(?:\'(?=[\pL\pN])[^\s"\'<>/?#@:]*+)*+:(?!'.$slashes.')';
+        $userInfo = '(?:[^\s"\'<>/?#@]*+@)';
 
-                return $max === null ? $url : self::truncate($url, $max);
-            },
+        $text = preg_replace(
+            '~(?!(?<=http|https|ws|wss)'.$separator.$name.'\d{1,5}\\\\*+(?:[/?#]|\'(?![\pL\pN])))'
+                .'('.$separator.')'
+                .'(?:'.$userInfo.'++|(?!\[)'.$name.'[^\s"<>@:]*+(?::(?!'.$slashes.')[^\s"<>@:]*+)*+@'.$userInfo.'*+)~iu',
+            '$1',
             mb_scrub($text, 'UTF-8'),
+        ) ?? '…';
+
+        return $max === null ? $text : (string) preg_replace_callback(
+            // A run of scheme characters without `://` is skipped as a whole
+            '~[a-z][a-z0-9+.\-]*+(?:(*SKIP)://[^\s"\'<>]++|(*SKIP)(*FAIL))~iu',
+            fn (array $match): string => self::truncate($match[0], $max),
+            $text,
         );
     }
 

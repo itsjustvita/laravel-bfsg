@@ -2,11 +2,16 @@
 
 namespace ItsJustVita\LaravelBfsg\Tests\Feature;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Models\BfsgReport;
+use ItsJustVita\LaravelBfsg\Tests\Support\CapturedOutput;
 use ItsJustVita\LaravelBfsg\Tests\TestCase;
+use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 class BfsgHistoryCommandTest extends TestCase
@@ -382,6 +387,50 @@ class BfsgHistoryCommandTest extends TestCase
         Schema::drop('bfsg_reports');
 
         $this->artisan('bfsg:history')->assertExitCode(2);
+    }
+
+    public function test_a_database_error_shows_its_codes_without_sql_and_bindings(): void
+    {
+        // Migrated as far as the command can tell, but the queries fail
+        DB::connection()->beforeExecuting(function (string $query, array $bindings) {
+            if (str_contains($query, 'from "bfsg_reports"')) {
+                $driver = new PDOException("SQLSTATE[42S02]: Base table or view not found: 1146 Table 's3cret.bfsg_reports' doesn't exist");
+                $driver->errorInfo = ['42S02', 1146, "Table 's3cret.bfsg_reports' doesn't exist"];
+
+                throw new QueryException('mysql', $query, $bindings, $driver);
+            }
+        });
+
+        foreach ([true, false] as $debug) {
+            config()->set('app.debug', $debug);
+
+            foreach ([['--url' => 'https://example.com/s3cret'], ['--url' => 'https://example.com/s3cret', '--trend' => true], ['--cleanup' => true]] as $options) {
+                $this->artisan('bfsg:history', $options)
+                    ->expectsOutput('Database error: SQLSTATE[42S02], driver code 1146. Run php artisan migrate if the bfsg tables are missing or incomplete.')
+                    ->assertExitCode(2);
+            }
+        }
+    }
+
+    public function test_urls_are_shown_without_credentials(): void
+    {
+        // Stored without them since 3.0; a row written by other code may still have some
+        BfsgReport::create(['url' => 'https://example.com', 'total_violations' => 5, 'score' => 82, 'grade' => 'B']);
+        BfsgReport::query()->toBase()->update(['url' => 'https://deploy:s3cret'.str_repeat('x', 40).'@example.com']);
+
+        foreach ([
+            [['--limit' => 5], 'https://example.com', 0],
+            [['--url' => 'https://deploy:s3cret@other.test/x'], 'No reports found.', 0],
+            [['--url' => 'https://deploy:s3cret@other.test/x', '--trend' => true], 'No reports found for: https://other.test/x', 0],
+            [['--url' => 'https://deploy:s3cret@other.test/x', '--cleanup' => true], 'No old reports to clean up for https://other.test/x.', 0],
+            [['--limit' => 'https://deploy:s3cret@other.test/x'], 'got: https://other.test/x', 2],
+        ] as [$options, $expected, $exitCode]) {
+            $output = new CapturedOutput;
+
+            $this->assertSame($exitCode, Artisan::call('bfsg:history', $options, $output));
+            $this->assertStringContainsString($expected, $output->stdout().$output->stderr());
+            $this->assertStringNotContainsString('s3cret', $output->stdout().$output->stderr());
+        }
     }
 
     public function test_url_filter_is_normalised(): void

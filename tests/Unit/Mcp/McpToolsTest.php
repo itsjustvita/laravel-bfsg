@@ -3,10 +3,13 @@
 namespace ItsJustVita\LaravelBfsg\Tests\Unit\Mcp;
 
 use GuzzleHttp\Handler\ProxyEnvironment;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use ItsJustVita\LaravelBfsg\AnalysisResult;
 use ItsJustVita\LaravelBfsg\Analyzers\BaseAnalyzer;
 use ItsJustVita\LaravelBfsg\Bfsg;
@@ -396,6 +399,47 @@ class McpToolsTest extends TestCase
         $reports = BfsgMcpServer::tool(GetHistory::class, ['url' => '/contact'])->assertOk()->payload()['reports'];
 
         $this->assertSame(['http://localhost/contact'], array_column($reports, 'url'));
+    }
+
+    public function test_database_errors_show_neither_sql_nor_bindings(): void
+    {
+        $this->app['router']->get('/mcp-page', fn () => response(self::BROKEN));
+        Schema::drop('bfsg_violations');
+        Schema::drop('bfsg_reports');
+
+        foreach ([true, false] as $debug) {
+            config()->set('app.debug', $debug);
+
+            $hint = 'Database error: SQLSTATE[HY000], driver code 1. Run php artisan migrate if the bfsg tables are missing or incomplete.';
+            $this->assertSame($hint, BfsgMcpServer::tool(GetHistory::class, ['url' => 'https://a.example/s3cret'])->assertHasErrors()->text());
+            $this->assertSame($hint, BfsgMcpServer::tool(GetReport::class, ['report_id' => 77])->assertHasErrors()->text());
+
+            $payload = BfsgMcpServer::tool(GenerateReport::class, ['url' => '/mcp-page', 'save' => true])->assertOk()->payload();
+            $this->assertSame('Could not store the report: SQLSTATE[HY000], driver code 1. Run php artisan migrate if the bfsg tables are missing or incomplete.', $payload['save_error']);
+        }
+    }
+
+    public function test_an_unexpected_query_exception_shows_neither_sql_nor_bindings(): void
+    {
+        Exceptions::fake();
+        $this->app->instance(Bfsg::class, new class extends Bfsg
+        {
+            public function analyze(string $html, array $options = []): AnalysisResult
+            {
+                DB::select('select * from bfsg_missing where token = ?', ['s3cret']);
+            }
+        });
+
+        $text = BfsgMcpServer::tool(AnalyzeHtml::class, ['html' => self::BROKEN])->assertHasErrors()->text();
+
+        $this->assertSame('Analysis failed: SQLSTATE[HY000], driver code 1', $text);
+
+        // In a page: the cause
+        config()->set('app.debug', true);
+        $this->app['router']->get('/query', fn () => DB::select('select * from bfsg_missing where token = ?', ['s3cret']));
+        $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => '/query'])->assertHasErrors()->text();
+        $this->assertStringStartsWith('Fetching http://localhost/query failed with HTTP 500. Cause: Illuminate\Database\QueryException: SQLSTATE[HY000], driver code 1 (', $text);
+        Exceptions::assertReported(QueryException::class);
     }
 
     public function test_get_report_returns_findings_with_key_fingerprint_and_context(): void

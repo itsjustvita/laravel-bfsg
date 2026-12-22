@@ -2,18 +2,19 @@
 
 namespace ItsJustVita\LaravelBfsg\Http;
 
+use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use RuntimeException;
 
 /**
- * A login attempt failed; `reason` names the cause for callers that branch on it. Credentials in the login URL
- * (`user:pass@`) never appear in a message.
+ * A login attempt failed; `reason` names the cause for callers that branch on it. Credentials in a URL (`user:pass@`)
+ * never appear in a message: neither those of the login URL nor those of another one, such as a proxy cURL names.
  */
 final class AuthenticationFailed extends RuntimeException
 {
     /** @param  'csrf'|'credentials'|'validation'|'no_session'|'two_factor'|'login_page'|'connection'  $reason */
     public function __construct(string $message, public readonly string $reason, public readonly ?int $status = null)
     {
-        parent::__construct($message);
+        parent::__construct(Sanitizer::redactUrls($message));
     }
 
     public static function csrf(string $url, ?int $status = 419): self

@@ -98,12 +98,73 @@ class SanitizerTest extends TestCase
         ];
     }
 
+    // Raw in the password of a DSN, or in a URL that JSON escaped.
+    #[DataProvider('unusualCredentials')]
+    public function test_credentials_with_unusual_characters_are_removed(string $text, string $expected): void
+    {
+        $this->assertSame($expected, Sanitizer::redactUrls($text));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function unusualCredentials(): array
+    {
+        return [
+            'an apostrophe' => ["https://user:s3c'ret@host/", 'https://host/'],
+            'an apostrophe in quotes' => ["No route to 'mysql://user:s3c'ret/x@db/app'", "No route to 'mysql://db/app'"],
+            'an apostrophe in the name' => ["https://o'brien:s3cret@host/", 'https://host/'],
+            'an apostrophe behind digits' => ["https://user:12'3@host/", 'https://host/'],
+            'a slash' => ['mysql://user:s3cret/x@db/app', 'mysql://db/app'],
+            'a slash first' => ['mysql://user:/s3cret@db/app', 'mysql://db/app'],
+            'a slash and no name' => ['redis://:s3c/ret@cache:6379/0', 'redis://cache:6379/0'],
+            'a slash and another @' => ['mysql://user:s3c/r@et@db/app', 'mysql://db/app'],
+            'a slash behind digits' => ['mysql://root:123/4@db/app', 'mysql://db/app'],
+            'a hash' => ['mysql://user:s3cret#x@db/app', 'mysql://db/app'],
+            'a question mark and a colon' => ['mysql://user:s3c?r:et@db/app', 'mysql://db/app'],
+            'a scheme behind a scheme' => ['https://mysql://user:s3c/ret@db/app', 'https://mysql://db/app'],
+            'two URLs' => ['redis://a:s3c/ret@h1,redis://b:s3c/ret@h2', 'redis://h1,redis://h2'],
+            'JSON' => ['{"url":"https:\/\/user:s3cret@host\/x"}', '{"url":"https:\/\/host\/x"}'],
+            'JSON with a slash' => ['{"url":"mysql:\/\/user:s3c\/ret@db\/app"}', '{"url":"mysql:\/\/db\/app"}'],
+            'JSON in JSON' => ['"{\"url\":\"https:\\\/\\\/user:s3cret@host\"}"', '"{\"url\":\"https:\\\/\\\/host\"}"'],
+            // Not credentials, but no different from them: the documented price of the cases above
+            'a colon in the host of another scheme' => ['storage://bucket:key/logo@2x.png', 'storage://2x.png'],
+        ];
+    }
+
+    public function test_a_text_that_cannot_be_checked_for_credentials_is_not_shown(): void
+    {
+        $limit = (string) ini_set('pcre.backtrack_limit', '100');
+
+        try {
+            $this->assertSame('…', Sanitizer::redactUrls('redis://user:s3cret@host redis://user:'.str_repeat('a:', 5000).' @'));
+        } finally {
+            ini_set('pcre.backtrack_limit', $limit);
+        }
+    }
+
+    public function test_text_with_urls_and_at_signs_stays_as_it_is(): void
+    {
+        foreach ([
+            'see https://a.test/path and mail max@b.test',
+            'https://a.test/@user/post',
+            "'https://a.test/x'",
+            "['https://a.test','max@b.test'] ['https://a.test/x','max@b.test'] ['http://localhost:8000','max@b.test'] {'https://a.test':'max@b.test'}",
+            'https://a.test/x:y@z https://a.test?x=a:b@c https://a.test#a:b@c',
+            // For a browser digits behind the host are the port: every page of a Vite server has such URLs
+            'http://localhost:5173/@vite/client http://[::1]:5173/@vite/client http://localhost:8000/?mail=max@b.test https://a.test:8443/max@b.test',
+            '{"file":"http:\/\/localhost:5173\/@vite\/client","docs":"https:\/\/a.test\/@user\/post"}',
+            'C:\\sites\\shop max@b.test 10:30 //a.test/x@y',
+        ] as $text) {
+            $this->assertSame($text, Sanitizer::redactUrls($text));
+        }
+    }
+
     #[Group('performance')]
     public function test_urls_are_found_in_linear_time(): void
     {
-        foreach (['a', 'a+', '1a', '_a', 'a://', 'http://a@', '://', '@', 'a://@', 'ü'] as $part) {
-            foreach (['', ' a://', 'a://b'] as $start) {
-                $text = $start.str_repeat($part, intdiv(300000, strlen($part)));
+        foreach (['a', 'a+', '1a', '_a', 'a://', 'http://a@', '://', '@', 'a://@', 'ü', 'a://b:c', 'a://b:', "a://b:'", "b'", 'c:', ':\\', ':\\/', 'a:\\/\\/b:c\\/', 'http://a:1/', "'a"] as $part) {
+            foreach (['', ' a://', 'a://b', 'a://b:c'] as $start) {
+                // Without an @ behind it PCRE would not try a match at all
+                $text = $start.str_repeat($part, intdiv(300000, strlen($part))).' @';
                 $started = microtime(true);
                 $redacted = Sanitizer::redactUrls($text);
                 $elapsed = microtime(true) - $started;

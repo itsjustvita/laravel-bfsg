@@ -7,6 +7,7 @@ use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\Psr7\Utils;
 use ItsJustVita\LaravelBfsg\Css\CssParser;
 use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use Throwable;
 
@@ -296,7 +297,7 @@ final class StylesheetInliner
         try {
             $url = (string) UriResolver::resolve(Utils::uriFor($this->baseUrl), Utils::uriFor($href));
         } catch (Throwable) {
-            $warnings[] = 'Stylesheet '.Sanitizer::truncate(Sanitizer::terminal(UrlFetcher::redact($href)), 200).' was not inlined: not a valid URL.';
+            $warnings[] = 'Stylesheet '.Sanitizer::truncate(Sanitizer::terminal(self::shown($href)), 200).' was not inlined: not a valid URL.';
 
             return $tag;
         }
@@ -312,14 +313,14 @@ final class StylesheetInliner
             return $tag;
         }
 
-        $css = $this->load($url, $href, $load, $warnings, $loaded);
+        $css = $this->load($url, self::shown($href), $load, $warnings, $loaded);
 
         if ($css === null) {
             return $tag;
         }
 
         $importWarnings = [];
-        [$css, $unresolved] = $this->expandImports($css, $url, $href, $pageUrl, $load, $importWarnings, $loaded, $crossOrigin, [$url => true]);
+        [$css, $unresolved] = $this->expandImports($css, $url, self::shown($href), $pageUrl, $load, $importWarnings, $loaded, $crossOrigin, [$url => true]);
 
         foreach ($importWarnings as $warning) {
             if (++$this->importWarnings <= self::MAX_IMPORT_WARNINGS) {
@@ -332,6 +333,12 @@ final class StylesheetInliner
         $media = $media === '' ? '' : ' media="'.htmlspecialchars($media, ENT_QUOTES | ENT_SUBSTITUTE).'"';
 
         return '<style data-bfsg-inlined="'.htmlspecialchars($href, ENT_QUOTES | ENT_SUBSTITUTE).'"'.$media.'>'.str_ireplace('</style', '<\/style', implode('', $unresolved).$css).'</style>';
+    }
+
+    /** The address of a stylesheet, as the page writes it, for a warning: without credentials. */
+    private static function shown(string $href): string
+    {
+        return Sanitizer::redactUrls(UrlFetcher::redact($href));
     }
 
     /**
@@ -361,7 +368,7 @@ final class StylesheetInliner
 
             return null;
         } catch (Throwable $e) {
-            $warnings[] = "Stylesheet {$name} could not be loaded: {$e->getMessage()}";
+            $warnings[] = "Stylesheet {$name} could not be loaded: ".Sanitizer::redactUrls(ExceptionMessage::of($e));
 
             return null;
         }
@@ -427,7 +434,8 @@ final class StylesheetInliner
                 continue; // not a URL: a browser loads nothing either
             }
 
-            $imported = "{$import['url']} (imported by {$name})";
+            $shown = self::shown($import['url']);
+            $imported = "{$shown} (imported by {$name})";
 
             if (isset($chain[$target]) || CssParser::isFontStylesheet($target, $this->fontHosts)) {
                 continue; // a cycle, or @font-face rules only: neither loaded nor counted
@@ -450,7 +458,7 @@ final class StylesheetInliner
                 continue;
             }
 
-            [$text, $nested] = $this->expandImports($text, $target, $import['url'], $pageUrl, $load, $warnings, $loaded, $crossOrigin, $chain + [$target => true]);
+            [$text, $nested] = $this->expandImports($text, $target, $shown, $pageUrl, $load, $warnings, $loaded, $crossOrigin, $chain + [$target => true]);
             array_push($unresolved, ...$nested);
             $out .= $this->wrap($this->terminated($text), $import);
         }

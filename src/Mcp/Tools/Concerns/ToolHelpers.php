@@ -10,6 +10,7 @@ use ItsJustVita\LaravelBfsg\Http\FetchFailed;
 use ItsJustVita\LaravelBfsg\Http\FetchOptions;
 use ItsJustVita\LaravelBfsg\Http\PrivateNetworkGuard;
 use ItsJustVita\LaravelBfsg\Http\UrlFetcher;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use ItsJustVita\LaravelBfsg\Support\Locale;
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use Laravel\Mcp\Request;
@@ -22,6 +23,9 @@ trait ToolHelpers
     /** Longest error text (in characters) a tool returns; a longer one ends in "…". */
     private const MAX_ERROR_LENGTH = 300;
 
+    /** What to do about a database error: its text is not shown (ExceptionMessage), so it cannot say that a table is missing. */
+    private const MIGRATE_HINT = 'Run php artisan migrate if the bfsg tables are missing or incomplete.';
+
     /** Longest URL (in characters) inside an error text, so that a long URL cannot crowd out the rest of it. */
     private const MAX_URL_IN_ERROR = 120;
 
@@ -29,7 +33,7 @@ trait ToolHelpers
      * Runs a tool's handler so that nothing it throws reaches laravel/mcp: with app.debug on, laravel/mcp 0.6 re-throws
      * it and ends the stdio server, 1.x returns the raw message. A FetchFailed becomes its own message; anything else is
      * passed to the application's exception handler (the log, never stdout) and becomes "Analysis failed: <message>".
-     * Every message goes through cleanError().
+     * Every message goes through cleanError(), that of a database error through ExceptionMessage before.
      *
      * @param  Closure(): Response  $handler
      */
@@ -47,7 +51,7 @@ trait ToolHelpers
                 // An exception handler that cannot log must not end the server either
             }
 
-            return Response::error('Analysis failed: '.self::cleanError($e->getMessage()));
+            return Response::error('Analysis failed: '.self::cleanError(ExceptionMessage::of($e)));
         }
     }
 

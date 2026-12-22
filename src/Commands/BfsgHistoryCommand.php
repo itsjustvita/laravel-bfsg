@@ -3,13 +3,14 @@
 namespace ItsJustVita\LaravelBfsg\Commands;
 
 use Illuminate\Console\Command;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Commands\Concerns\ExitsWithOperationalErrors;
 use ItsJustVita\LaravelBfsg\Models\BfsgReport;
 use ItsJustVita\LaravelBfsg\Persistence\ReportRepository;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
+use PDOException;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
 class BfsgHistoryCommand extends Command
@@ -46,8 +47,9 @@ class BfsgHistoryCommand extends Command
 
         try {
             return $this->dispatch();
-        } catch (QueryException $e) {
-            $this->error('Database error: '.self::escape($e->getMessage()));
+        } catch (PDOException $e) {
+            // The text of the error is not shown, so it cannot say that a table is missing
+            $this->error('Database error: '.self::escape(ExceptionMessage::of($e)).'. Run php artisan migrate if the bfsg tables are missing or incomplete.');
 
             return self::OPERATIONAL_ERROR;
         }
@@ -90,7 +92,7 @@ class BfsgHistoryCommand extends Command
 
         $rows = $reports->map(fn ($r) => [
             $r->id,
-            self::escape(Str::limit(Sanitizer::terminal((string) $r->url), 50)),
+            self::escape(Str::limit(Sanitizer::redactUrls(Sanitizer::terminal((string) $r->url)), 50)),
             $r->total_violations,
             $this->score($r->score),
             $r->grade,
@@ -231,10 +233,10 @@ class BfsgHistoryCommand extends Command
         return Command::SUCCESS;
     }
 
-    /** Stored URLs and options are page or user text: control characters out, one line (no "::command" lines for CI), then formatter tags. */
+    /** Stored URLs and options are page or user text: control characters and credentials out, one line (no "::command" lines for CI), then formatter tags. */
     private static function escape(string $text): string
     {
-        return OutputFormatter::escape((string) preg_replace('/\s*\R\s*/u', ' ', Sanitizer::terminal($text)));
+        return OutputFormatter::escape((string) preg_replace('/\s*\R\s*/u', ' ', Sanitizer::redactUrls(Sanitizer::terminal($text))));
     }
 
     /** Scores are whole numbers (ScoreCalculator); the decimal column may still hold v2 fractions. */

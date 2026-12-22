@@ -520,6 +520,18 @@ class AuthenticatedHttpClientTest extends TestCase
         }
     }
 
+    // Not only those of the login URL: a proxy, a redirect target, what the server answers
+    public function test_login_failure_messages_do_not_contain_credentials_of_another_url(): void
+    {
+        $failures = [
+            AuthenticationFailed::connection('https://staging.example.com/login', 'cURL error 5: Could not resolve proxy: http://proxy:s3cret@proxy.test:8080/'),
+            AuthenticationFailed::validation('https://staging.example.com/login', 'No answer from mysql://root:s3cret@db.internal/app'),
+        ];
+
+        $this->assertSame('Could not reach the login URL https://staging.example.com/login: cURL error 5: Could not resolve proxy: http://proxy.test:8080/', $failures[0]->getMessage());
+        $this->assertStringContainsString(': No answer from mysql://db.internal/app.', $failures[1]->getMessage());
+    }
+
     public function test_a_login_against_a_url_with_credentials_fails_without_them_in_the_message(): void
     {
         $this->fakeLogin(['', 401], 'https://staging.example.com/login');

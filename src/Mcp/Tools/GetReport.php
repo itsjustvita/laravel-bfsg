@@ -6,6 +6,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use ItsJustVita\LaravelBfsg\Mcp\Tools\Concerns\ToolHelpers;
 use ItsJustVita\LaravelBfsg\Models\BfsgReport;
 use ItsJustVita\LaravelBfsg\Models\BfsgViolation;
+use ItsJustVita\LaravelBfsg\Support\ExceptionMessage;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
@@ -40,7 +41,7 @@ class GetReport extends Tool
             try {
                 $report = BfsgReport::with('violations')->find($id);
             } catch (Throwable $e) {
-                return Response::error('Database error: '.self::cleanError($e->getMessage()).'. Run php artisan migrate.');
+                return Response::error('Database error: '.self::cleanError(ExceptionMessage::of($e)).'. '.self::MIGRATE_HINT);
             }
 
             if ($report === null) {

@@ -2,6 +2,8 @@
 
 namespace ItsJustVita\LaravelBfsg\Tests\Feature;
 
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -13,6 +15,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use ItsJustVita\LaravelBfsg\Bfsg;
+use ItsJustVita\LaravelBfsg\Browser\BrowserAnalyzer;
+use ItsJustVita\LaravelBfsg\Browser\BrowserRenderFailed;
 use ItsJustVita\LaravelBfsg\Models\BfsgReport;
 use ItsJustVita\LaravelBfsg\Reports\ReportGenerator;
 use ItsJustVita\LaravelBfsg\Tests\Support\CapturedOutput;
@@ -153,6 +157,34 @@ class CommandsTest extends TestCase
         [, $output] = $this->check(['url' => '/boom']);
         $this->assertStringContainsString('Cause: RuntimeException; see the application\'s log.', $output->stderr());
         $this->assertStringNotContainsString('Mail', $output->stderr());
+    }
+
+    public function test_the_cause_of_a_failed_query_shows_its_codes_on_stderr(): void
+    {
+        config()->set('app.debug', true);
+        $fail = fn () => DB::select('select * from bfsg_missing where token = ?', ['s3cret']);
+        $this->app['router']->get('/query', $fail);
+        $this->app['router']->get('/late', fn () => response()->stream($fail));
+        $this->app['router']->get('/import', function () use ($fail) {
+            try {
+                $fail();
+            } catch (QueryException $e) {
+                throw new \RuntimeException('Import failed: '.$e->getMessage(), 0, $e);
+            }
+        });
+
+        foreach ([
+            '/query' => 'Fetching http://localhost/query failed with HTTP 500. Cause: Illuminate\Database\QueryException: SQLSTATE[HY000], driver code 1 (',
+            '/late' => 'Fetching http://localhost/late failed: Illuminate\Database\QueryException: SQLSTATE[HY000], driver code 1 (',
+            '/import' => 'Fetching http://localhost/import failed with HTTP 500. Cause: RuntimeException: caused by Illuminate\Database\QueryException, SQLSTATE[HY000], driver code 1 (',
+        ] as $url => $expected) {
+            [$exitCode, $output] = $this->check(['url' => $url]);
+
+            $this->assertSame(2, $exitCode);
+            $this->assertStringContainsString($expected, $output->stderr());
+            $this->assertStringNotContainsString('s3cret', $output->stderr());
+            $this->assertStringNotContainsString('bfsg_missing', $output->stderr());
+        }
     }
 
     public function test_the_cause_of_a_server_error_shows_no_credentials_of_a_url(): void
@@ -784,6 +816,47 @@ class CommandsTest extends TestCase
         $this->assertSame(2, $exitCode);
         $this->assertStringContainsString('php artisan migrate', $output->stderr());
         Http::assertNothingSent();
+    }
+
+    public function test_a_report_that_cannot_be_stored_shows_neither_sql_nor_bindings(): void
+    {
+        $this->fakeSite();
+        Schema::table('bfsg_reports', fn (Blueprint $table) => $table->dropColumn('grade'));
+
+        foreach ([true, false] as $debug) {
+            config()->set('app.debug', $debug);
+            [$exitCode, $output] = $this->check(['url' => 'http://example.com/page', '--save' => true]);
+
+            $this->assertSame(2, $exitCode);
+            $this->assertStringEndsWith("Database error: SQLSTATE[HY000], driver code 1\n", $output->stderr());
+            $this->assertStringNotContainsStringIgnoringCase('insert', $output->stderr());
+        }
+    }
+
+    public function test_status_lines_and_errors_show_no_credentials_of_a_url(): void
+    {
+        Http::fake([
+            'https://example.com/page' => Http::response('<html lang="en"><head><title>t</title><link rel="stylesheet" href="https://user:s3cret@example.com/a.css"></head><body><main><h1>x</h1></main></body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://example.com/login*' => fn () => throw new ConnectionException('cURL error 5: Could not resolve proxy: http://proxy:s3cret@proxy.test:8080/'),
+            '*' => Http::response('', 404),
+        ]);
+
+        foreach ([
+            [['url' => 'https://example.com/page'], 'Stylesheet https://example.com/a.css could not be loaded.'],
+            [['url' => 'https://example.com/page', '--auth' => true, '--email' => 'a@b.test', '--password' => 'x', '--login-url' => 'https://example.com/login'], 'Could not resolve proxy: http://proxy.test:8080/'],
+            [['url' => 'https://user:s3cret/x@example.com/page'], 'Invalid URL: https://example.com/page'],
+        ] as [$options, $expected]) {
+            [, $output] = $this->check($options);
+
+            $this->assertStringContainsString($expected, $output->stderr());
+            $this->assertStringNotContainsString('s3cret', $output->stderr().$output->stdout());
+        }
+
+        // Playwright names the URL it was given
+        $this->mock(BrowserAnalyzer::class, fn ($mock) => $mock->shouldReceive('render')->andThrow(BrowserRenderFailed::process('page.goto: net::ERR_FAILED at https://user:s3cret@cdn.test/x')));
+        [$exitCode, $output] = $this->check(['url' => 'https://example.com/page', '--browser' => true]);
+        $this->assertSame(2, $exitCode);
+        $this->assertStringContainsString('net::ERR_FAILED at https://cdn.test/x', $output->stderr());
     }
 
     public function test_browser_mode_renders_with_playwright_and_analyzes_the_result(): void
