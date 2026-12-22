@@ -1482,6 +1482,55 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([[Severity::Error, 'button', '1.32', '#000000', '#222222']], $analyze('button{background:#222}', '<button>Text</button>'));
     }
 
+    // `all` takes the browser's own colours away (Chromium 161).
+    public function test_a_reset_with_all_leaves_an_element_without_colours_of_its_own(): void
+    {
+        $analyze = fn (string $css, string $body): array => array_map(
+            fn (Violation $violation): array => [$violation->severity, $violation->key, $violation->params['foreground'], $violation->params['background']],
+            $this->analyze($this->page('.p{background:#222;color:#fff} '.$css, $body)),
+        );
+        $panel = '<div class="p"><a href="/">Text</a><button>Text</button></div>';
+        $link = [Severity::Error, 'contrast.insufficient', '#0000ee', '#222222'];
+
+        foreach (['a,button{all:unset}', 'a,button{all:inherit}', '.p *{all:unset!important}', 'a,button{all:unset;color:#fff}'] as $css) {
+            $this->assertSame([], $analyze($css, $panel), $css);
+        }
+
+        $this->assertSame([], $analyze('', '<div class="p"><a href="/" style="all:unset">Text</a><button style="all:unset;color:#fff">Text</button></div>'));
+        $this->assertSame([[Severity::Error, 'contrast.insufficient', '#aaaaaa', '#ffffff']], $analyze('button{all:unset} .w{background:#fff;color:#aaa}', '<div class="w"><button>Text</button></div>'));
+        $this->assertSame([[Severity::Error, 'contrast.insufficient', '#000000', '#222222']], $analyze('button{all:initial}', '<div class="p"><button>Text</button></div>'));
+        $this->assertSame([$link], $analyze('a,button{all:revert}', $panel), 'back to the colours of the browser');
+        $this->assertSame([$link], $analyze('b{all:unset}', $panel), 'another element');
+        $this->assertSame([$link], $analyze('a:hover{all:unset}', $panel), 'not at rest');
+        $this->assertSame([[Severity::Warning, ...array_slice($link, 1)]], $analyze('i + a{all:unset}', '<div class="p"><i></i><a href="/">Text</a></div>'), 'a selector that is not evaluated');
+        $this->assertSame([Severity::Warning], array_column($analyze('*:has(i){all:unset}', '<div class="p"><i></i><a href="/">Text</a></div>'), 0));
+    }
+
+    public function test_a_link_in_an_svg_image_and_a_list_box_have_other_colours(): void
+    {
+        $analyze = fn (string $css, string $body): array => array_map(
+            fn (Violation $violation): array => [$violation->element, $violation->params['foreground'], $violation->params['background']],
+            $this->analyze($this->page('.p{background:#222;color:#fff} '.$css, $body)),
+        );
+
+        $this->assertSame([], $analyze('', '<div class="p"><svg><a href="/"><text fill="#fff">Text</text></a></svg></div>'));
+        $this->assertSame([['a', '#0000ee', '#222222']], $analyze('', '<div class="p"><svg><foreignObject><a href="/">Text</a></foreignObject></svg></div>'), 'HTML in an image');
+        $this->assertSame([['a', '#0000ee', '#222222']], $analyze('', '<div class="p"><svg></svg><a href="/">Text</a></div>'));
+
+        $select = fn (string $attributes): string => "<select$attributes><option>Text</option></select>";
+        $grey = 'select{color:#757575}';
+
+        foreach ([' multiple', ' size="3"', ' multiple size="1"'] as $attributes) {
+            $this->assertSame([], $analyze($grey, $select($attributes)), "$attributes: 4.61 on white");
+        }
+
+        foreach (['', ' size="1"', ' size="x"'] as $attributes) {
+            $this->assertSame([['option', '#757575', '#efefef']], $analyze($grey, $select($attributes)), "$attributes: 4.01");
+        }
+
+        $this->assertCount(1, $analyze($grey, $select(' multiple').$select('').$select(' size="3"')), 'part of the style chain');
+    }
+
     public function test_the_own_colours_of_an_element_are_part_of_the_style_chain(): void
     {
         $css = 'html{color-scheme:dark} section{color:#111} section>*{background:#fff}';

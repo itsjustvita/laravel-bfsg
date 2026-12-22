@@ -541,6 +541,12 @@ class CssParser
     /** Whether more than MAX_CLIPPING_RULES clipping-only rules exist: a skipped one might reveal, so nothing is visually hidden. */
     private bool $clippingTruncated = false;
 
+    /** @var array<int, true>|null positions of the rules that declare `all` (declaresAll()) */
+    private ?array $allRules = null;
+
+    /** Whether one of them may apply to every element. */
+    private bool $universalAll = false;
+
     /** @var array<string, ?int> node path of a parent => element-child index of its first covering child (see coveringSiblingIndex()) */
     private array $coveringMedia = [];
 
@@ -705,6 +711,7 @@ class CssParser
         $this->clippedCache = [];
         $this->clippingUniversals = null;
         $this->universalClippingRules = [];
+        $this->allRules = null;
         $this->viewportHiding = $this->clippingTruncated = $this->universalMaybeClipping = false;
         $this->selectorAttributes = null;
         $this->customProperties = null;
@@ -5576,31 +5583,64 @@ class CssParser
     /**
      * The text colour and background a browser gives the element where no rule of the page does (OWN_COLOURS; null: none):
      * a link, a button, a form field, a dialog, a popover and <mark> do not take the text colour of the page. With the
-     * uncertainty of both: `colour` where the scheme is uncertain, or dark and the colours an estimate.
+     * uncertainty of both: `colour` where the scheme is uncertain, or dark and the colours an estimate, or where a rule
+     * that declares `all` may take them away. One that does (`all: unset`) leaves the element without colours of its own.
      *
      * @return array{0: ?Color, 1: ?Color, 2: list<string>}
      */
     private function ownColours(DOMElement $element, string $key): array
     {
+        $kind = self::ownColourKind($element);
+
+        if ($kind === null) {
+            return [null, null, []];
+        }
+
+        $all = $this->declaresAll($element, $key) ? strtolower(trim($this->declarations($element, $key)['all']['value'] ?? '')) : 'revert';
+
+        if ($all === 'unset' || $all === 'inherit') {
+            return [null, null, []];
+        }
+
+        [$dark, $uncertain] = $this->colorScheme($element, $key);
+        [$text, $background] = self::OWN_COLOURS[$all === 'initial' ? 'canvas' : $kind][$dark ? 'dark' : 'light'];
+        $certain = ! $uncertain && ($all === 'initial' || ($all === 'revert' && (! $dark || $kind === 'canvas')));
+
+        return [Color::parse($text), $background === null || $all === 'initial' ? null : Color::parse($background), $certain ? [] : ['colour']];
+    }
+
+    /**
+     * The key of OWN_COLOURS for an element a browser colours itself, else null.
+     *
+     * @internal
+     */
+    public static function ownColourKind(DOMElement $element): ?string
+    {
         $popover = $element->hasAttribute('popover') ? 'canvas' : null;
-        $kind = match (Element::tag($element)) {
-            'a' => Element::declares($element, 'href') ? 'link' : $popover, // a link and a select keep their own as a popover
-            'select' => 'button',
+
+        return match (Element::tag($element)) {
+            'a' => Element::declares($element, 'href') && ! self::isSvgContent($element) ? 'link' : $popover, // a link and a select keep their own as a popover
+            'select' => $element->hasAttribute('multiple') || (int) $element->getAttribute('size') > 1 ? 'field' : 'button', // a list box or a drop-down
             'button' => $popover ?? 'button',
             'input', 'textarea' => $popover ?? 'field',
             'dialog' => 'canvas',
             'mark' => $popover ?? 'mark',
             default => $popover,
         };
+    }
 
-        if ($kind === null) {
-            return [null, null, []];
+    /** Whether the element is part of an SVG image: below an <svg>, and not in the HTML of a <foreignObject>. */
+    private static function isSvgContent(DOMElement $element): bool
+    {
+        for ($node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+            $tag = Element::tag($node);
+
+            if ($tag === 'svg' || $tag === 'foreignobject') {
+                return $tag === 'svg';
+            }
         }
 
-        [$dark, $uncertain] = $this->colorScheme($element, $key);
-        [$text, $background] = self::OWN_COLOURS[$kind][$dark ? 'dark' : 'light'];
-
-        return [Color::parse($text), $background === null ? null : Color::parse($background), $uncertain || ($dark && $kind !== 'canvas') ? ['colour'] : []];
+        return false;
     }
 
     /**
@@ -5651,18 +5691,25 @@ class CssParser
         return $this->colorSchemeCache[$key] = [$dark, $uncertain];
     }
 
-    /** Whether a rule that applies or may apply to the element, or its style attribute, declares `all`. One scan of the rules. */
+    /** Whether a rule that applies or may apply to the element, or its style attribute, declares `all`. */
     private function declaresAll(DOMElement $element, string $key): bool
     {
-        $positions = array_fill_keys([
-            ...$this->index[$key] ?? [], ...$this->customIndex[$key] ?? [], ...$this->maybeIndex[$key] ?? [],
-            ...$this->universalCustomRules, ...$this->universalClippingRules, ...$this->universalMaybeRules,
-        ], true);
-
-        foreach ($this->rules as $position => $rule) {
+        if ($this->allRules === null) {
+            $this->allRules = array_filter(array_map(fn (array $rule): bool => isset($rule['properties']['all']), $this->rules));
+            $universal = array_flip([...$this->universalCustomRules, ...$this->universalClippingRules, ...$this->universalMaybeRules]);
             // Beyond MAX_CLIPPING_RULES no rule that only declares `all` is indexed.
-            if (isset($rule['properties']['all']) && ($this->clippingTruncated || isset($positions[$position]))) {
-                return true;
+            $this->universalAll = $this->allRules !== [] && ($this->clippingTruncated || array_intersect_key($this->allRules, $universal) !== []);
+        }
+
+        if ($this->universalAll) {
+            return true;
+        }
+
+        foreach ($this->allRules === [] ? [] : [$this->index[$key] ?? [], $this->customIndex[$key] ?? [], $this->maybeIndex[$key] ?? []] as $positions) {
+            foreach ($positions as $position) {
+                if (isset($this->allRules[$position])) {
+                    return true;
+                }
             }
         }
 

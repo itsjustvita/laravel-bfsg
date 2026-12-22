@@ -426,6 +426,23 @@ class ContrastPerformanceTest extends TestCase
         $this->assertLessThan(PerformanceBudget::seconds(2.5), $elapsed, sprintf('the query took %.2f s', $elapsed));
     }
 
+    // Each element that a browser colours itself looks for `all` among the rules it matches, not among all rules.
+    #[Group('performance')]
+    public function test_many_links_and_many_rules_with_all_stay_in_budget(): void
+    {
+        $css = implode('', array_map(fn (int $i): string => ".n$i{all:unset;background-color:#fff}", range(1, 8000)));
+        $body = implode('', array_map(fn (int $i): string => "<p><a href=\"/$i\" class=\"n$i\">x</a><svg><a href=\"/\">x</a></svg></p>", range(1, 8000)));
+        $document = HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en"><head><title>All</title><style>'.$css.'</style></head><body>'.$body.'</body></html>');
+        $parser = $document->cssParser()->buildIndex();
+        $links = $document->query('//a');
+        $start = microtime(true);
+        $colours = array_count_values(array_map(fn (DOMElement $link): string => $parser->resolveColors($link)['foreground']->toHex(), $links));
+        $elapsed = microtime(true) - $start;
+
+        $this->assertSame(['#000000' => 16000], $colours, 'reset, and no HTML link');
+        $this->assertLessThan(PerformanceBudget::seconds(2.0), $elapsed, sprintf('resolveColors() took %.2f s', $elapsed));
+    }
+
     // Every rule matches every element: the index stops at its entry budget, long before the time budget or 128 MB.
     public function test_the_index_of_colour_rules_has_a_memory_budget(): void
     {
