@@ -275,6 +275,26 @@ class UrlFetcherTest extends TestCase
         $this->assertStringStartsWith('RuntimeException ('.__FILE__, (string) $this->failure('/silent')->cause, 'no message');
     }
 
+    #[Group('performance')]
+    public function test_a_very_long_exception_message_is_read_in_linear_time(): void
+    {
+        config()->set('app.debug', true);
+        $message = '';
+        $this->app['router']->get('/long', function () use (&$message) {
+            throw new \RuntimeException($message);
+        });
+
+        foreach (['a.', 'a://b:c', 'a://b ', '@/:'] as $part) {
+            $message = str_repeat($part, intdiv(400000, strlen($part))).' ://x';
+            $start = microtime(true);
+            $cause = $this->failure('/long')->cause;
+            $elapsed = microtime(true) - $start;
+
+            $this->assertStringContainsString('… (', (string) $cause);
+            $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('%s took %.2f s', $part, $elapsed));
+        }
+    }
+
     // The name PHP gives an anonymous class holds a null byte and the path of its file.
     public function test_the_cause_never_shows_the_path_of_an_anonymous_exception_class(): void
     {

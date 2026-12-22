@@ -293,8 +293,8 @@ class InProcessFetcher
      * The exception behind a server error, which Laravel's handler leaves on the response, as one line without control
      * characters; null for any other response. View exceptions stand for the one thrown in the view. The message and the
      * place are for debug mode, where Laravel shows them on the page as well: without it the class alone is named. The
-     * message of a query exception holds the SQL with its bindings, so that of the driver takes its place. Only the text
-     * leaves the fetch, never the exception.
+     * message of a query exception holds the SQL with its bindings, so that of the driver takes its place. Credentials in
+     * the URLs of a message are removed before it is shortened. Only the text leaves the fetch, never the exception.
      */
     private function cause(Response $response): ?string
     {
@@ -315,7 +315,7 @@ class InProcessFetcher
             return $class."; the application's log has the details.";
         }
 
-        $line = fn (string $text): string => trim((string) preg_replace('/\s+/u', ' ', Sanitizer::terminal(str_replace($this->app->basePath().'/', '', $text))));
+        $line = fn (string $text): string => trim((string) preg_replace('/\s+/u', ' ', str_replace($this->app->basePath().'/', '', Sanitizer::redactUrls(Sanitizer::terminal($text)))));
         $message = Sanitizer::truncate($line($exception instanceof QueryException ? (string) $exception->getPrevious()?->getMessage() : $exception->getMessage()), self::MAX_CAUSE_MESSAGE);
 
         return $class.($message === '' ? '' : ': '.$message).' ('.$line($exception->getFile()).':'.$exception->getLine().')';

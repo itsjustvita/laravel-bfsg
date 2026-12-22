@@ -69,19 +69,12 @@ trait ToolHelpers
 
     /**
      * An error text fit for the client and the JSON-RPC channel: valid UTF-8 without control characters
-     * (Sanitizer::terminal), credentials removed from every URL in it (UrlFetcher::redact; exception messages from
+     * (Sanitizer::terminal), credentials removed from every URL in it (Sanitizer::redactUrls; exception messages from
      * Guzzle or a database driver can carry them), each URL and the whole text shortened.
      */
     protected static function cleanError(string $message, int $max = self::MAX_ERROR_LENGTH): string
     {
-        $message = Sanitizer::terminal($message);
-        $message = preg_replace_callback(
-            '~\b[a-z][a-z0-9+.\-]*://[^\s"\'<>]+~iu',
-            fn (array $url): string => Sanitizer::truncate(UrlFetcher::redact($url[0]), self::MAX_URL_IN_ERROR),
-            $message,
-        ) ?? $message;
-
-        return Sanitizer::truncate($message, $max);
+        return Sanitizer::truncate(Sanitizer::redactUrls(Sanitizer::terminal($message), self::MAX_URL_IN_ERROR), $max);
     }
 
     /**

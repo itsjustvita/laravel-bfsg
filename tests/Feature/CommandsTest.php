@@ -155,6 +155,25 @@ class CommandsTest extends TestCase
         $this->assertStringNotContainsString('Mail', $output->stderr());
     }
 
+    public function test_the_cause_of_a_server_error_shows_no_credentials_of_a_url(): void
+    {
+        config()->set('app.debug', true);
+        $message = '';
+        $this->app['router']->get('/boom', function () use (&$message) {
+            throw new \RuntimeException($message);
+        });
+
+        $message = 'No answer from mysql://root:hunter2@db.internal/app, https://deploy:s3cret@api.test/v1 or https://status.test/health?q=1';
+        [, $output] = $this->check(['url' => '/boom']);
+        $this->assertStringContainsString('Cause: RuntimeException: No answer from mysql://db.internal/app, https://api.test/v1 or https://status.test/health?q=1 (', $output->stderr());
+
+        // The message is cut after 200 characters: here between the password and the @
+        $message = str_repeat('m', 170).' mysql://root:hunter2'.str_repeat('x', 40).'@db.internal/app';
+        [, $output] = $this->check(['url' => '/boom']);
+        $this->assertStringContainsString('mmm mysql://db.internal/app (', $output->stderr());
+        $this->assertStringNotContainsString('hunter2', $output->stderr());
+    }
+
     public function test_a_relative_url_with_an_invalid_app_url_names_app_url(): void
     {
         config()->set('app.url', 'myapp.test');

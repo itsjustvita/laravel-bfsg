@@ -271,6 +271,16 @@ class McpToolsTest extends TestCase
         $this->assertStringEndsWith('failed with HTTP 500. Cause: RuntimeException; the application\'s log has the details.', $text);
     }
 
+    public function test_the_cause_is_redacted_before_it_is_shortened(): void
+    {
+        config()->set('app.debug', true);
+        // The message is cut after 200 characters: here between the password and the @
+        $this->app['router']->get('/boom', fn () => throw new RuntimeException(str_repeat('m', 170).' mysql://root:hunter2'.str_repeat('x', 40).'@db.internal/app'));
+
+        $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => '/boom'])->assertHasErrors(['mmm mysql://db.internal/app ('])->text();
+        $this->assertStringNotContainsString('hunter2', $text);
+    }
+
     public function test_analyze_html_rejects_html_larger_than_5_mib_before_parsing(): void
     {
         // R10: pasted HTML gets the size limit of fetched pages

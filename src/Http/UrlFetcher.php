@@ -162,7 +162,7 @@ class UrlFetcher
     /** $url without the user information of its authority (`https://user:pass@host/` becomes `https://host/`). */
     public static function redact(string $url): string
     {
-        return (string) preg_replace('~^((?:[a-z][a-z0-9+.\-]*:)?//)[^/?#]*@~i', '$1', $url);
+        return Sanitizer::redactUrl($url);
     }
 
     /** The `Authorization: Basic …` value for the credentials in $url (`https://user:pass@host/`), null when it has none. */

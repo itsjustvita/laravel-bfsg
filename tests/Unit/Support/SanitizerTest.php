@@ -65,6 +65,15 @@ class SanitizerTest extends TestCase
         $this->assertSame('a b c d', Sanitizer::markdown("a\r\nb\u{2028}c\n\nd"));
     }
 
+    public function test_credentials_are_removed_from_every_url_in_a_text(): void
+    {
+        $this->assertSame(
+            'No route to mysql://db.internal:3306/app or "https://api.test/v1?to=a@b.test" (https://shop.test/), mail root@db',
+            Sanitizer::redactUrls('No route to mysql://root:p@ss@db.internal:3306/app or "https://key@api.test/v1?to=a@b.test" (https://shop.test/), mail root@db'),
+        );
+        $this->assertSame('redis://cache… and https://a.tes…', Sanitizer::redactUrls('redis://:s3cret@cache.internal and https://a.test/xyz', 14));
+    }
+
     public function test_truncate_is_multibyte_safe_and_marks_the_cut(): void
     {
         $this->assertSame('Straße 😀', Sanitizer::truncate('Straße 😀', 8));
