@@ -89,7 +89,10 @@ class CssParser
     /** Descendant combinators inside the lists of a selector: each one walks up the ancestors of every candidate. */
     private const MAX_LIST_DESCENDANTS = 4;
 
-    /** What testing a class, id, attribute or pseudo-class costs in comparison with a type (1), for the two bounds below. */
+    /**
+     * What testing a class, id, attribute or pseudo-class costs in comparison with a type (1), for the two bounds below;
+     * some attribute values cost more (simplePredicate()).
+     */
     private const SIMPLE_SELECTOR_WEIGHT = 3;
 
     /**
@@ -102,8 +105,11 @@ class CssParser
     /** Weight of all simple selectors of a selector with lists, each tested once per candidate (128 classes: about 0.6 s with 5 000 candidates). */
     private const MAX_LIST_WEIGHT = 384;
 
-    /** What a selector uses of the list bounds (compounds()); `lists`: whether it has an argument list, else none applies. */
-    private const NO_LISTS = ['lists' => false, 'arguments' => 0, 'descendants' => 0, 'walked' => 0, 'weight' => 0];
+    /**
+     * What a selector uses of the list bounds (compounds()); `lists`: whether it has an argument list, else none applies;
+     * `tbody`: whether its result depends on a <tbody> that a browser inserts and the parsed document lacks.
+     */
+    private const NO_LISTS = ['lists' => false, 'tbody' => false, 'arguments' => 0, 'descendants' => 0, 'walked' => 0, 'weight' => 0];
 
     /** Distinct class names, ids and attribute names documentTokens() keeps; beyond it every selector may match. */
     private const MAX_DOCUMENT_TOKENS = 100000;
@@ -129,8 +135,19 @@ class CssParser
     /** Functional pseudo-classes that count by their arguments in calculateSpecificity(). */
     private const SPECIFICITY_LISTS = ['is', 'where', 'not', 'has'];
 
-    /** What calculateSpecificity() reads of a selector without attribute values and escapes: simple selectors, functions up to their `(`, `(`, `)` and `,`. */
-    private const SPECIFICITY_TOKEN = '/[#.][\w\x80-\xFF-]+|\[\]|(?:::?[\w-]+)?\(|::?[\w-]+|(?:[\w-]+\|)?[a-zA-Z][\w\x80-\xFF-]*|[),]/';
+    /**
+     * What specificity() reads of a selector without attribute values and escapes: simple selectors, functions up to their
+     * `(`, `(`, `)`, `,` and `&`. A run of name characters is one token whatever it is, so that no run is scanned twice.
+     */
+    private const SPECIFICITY_TOKEN = '/[#.][\w\x80-\xFF-]++|\[\]|(?:::?+[\w-]++)?+\(|::?+[\w-]++|[\w\x80-\xFF-]++(?:\|(?!\|))?+|[),&]/';
+
+    /** Attributes of HTML elements whose value a selector compares ASCII case-insensitively (HTML, "Case-sensitivity of selectors"). */
+    private const CASE_INSENSITIVE_ATTRIBUTES = [
+        'accept', 'accept-charset', 'align', 'alink', 'axis', 'bgcolor', 'charset', 'checked', 'clear', 'codetype', 'color', 'compact',
+        'declare', 'defer', 'dir', 'direction', 'disabled', 'enctype', 'face', 'frame', 'hreflang', 'http-equiv', 'lang', 'language',
+        'link', 'media', 'method', 'multiple', 'nohref', 'noresize', 'noshade', 'nowrap', 'readonly', 'rel', 'rev', 'rules', 'scope',
+        'scrolling', 'selected', 'shape', 'target', 'text', 'type', 'valign', 'valuetype', 'vlink',
+    ];
 
     /** Pseudo-elements, the four with a legacy single colon included. */
     private const PSEUDO_ELEMENT = '/::|:(?:before|after|first-line|first-letter)(?![\w-])/Ai';
@@ -1604,12 +1621,24 @@ class CssParser
 
     /**
      * Specificity as [ids, classes/attributes/pseudo-classes, types/pseudo-elements]: :where() counts nothing; :is(),
-     * :not() and :has() count their heaviest argument and nothing for themselves; a type inside other parentheses
-     * (`:nth-child(odd)`) is none. One pass: parentheses nested deeper than MAX_MATCH_NESTING count flat.
+     * :not() and :has() count their heaviest argument and nothing for themselves; `:nth-child(… of S)` counts one
+     * pseudo-class and its heaviest S; a type inside other parentheses (`:nth-child(odd)`) is none. One pass: parentheses
+     * nested deeper than MAX_MATCH_NESTING count flat.
      *
      * @return array{0: int, 1: int, 2: int}
      */
     public function calculateSpecificity(string $selector): array
+    {
+        return $this->specificity($selector, [0, 0, 0]);
+    }
+
+    /**
+     * calculateSpecificity() of a selector whose nesting selectors `&` count $parent each.
+     *
+     * @param  array{0: int, 1: int, 2: int}  $parent
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function specificity(string $selector, array $parent): array
     {
         $selector = $this->withoutAttributeValues($selector);
         $selector = preg_replace('/\\\\./', 'x', $selector) ?? $selector;
@@ -1651,6 +1680,22 @@ class CssParser
                 }
 
                 continue;
+            }
+
+            if ($token === '&') {
+                $open[$level][1] = [$argument[0] + $parent[0], $argument[1] + $parent[1], $argument[2] + $parent[2]];
+
+                continue;
+            }
+
+            if ($deeper === 0 && in_array($function, ['nth-child', 'nth-last-child'], true) && strtolower($token) === 'of') {
+                $open[$level] = ['is', [0, 0, 0], [0, 0, 0]]; // from here on a list that counts as :is() does
+
+                continue;
+            }
+
+            if (preg_match('/^(?:-?\d|-+$|.*\|$)/s', $token) === 1) {
+                continue; // a number, a lone hyphen or a namespace prefix
             }
 
             $called = str_ends_with($token, '(') ? strtolower(rtrim(ltrim($token, ':'), '(')) : null;
@@ -1722,7 +1767,7 @@ class CssParser
             // Read from the subject upwards: `//a//b` collects every b once per a above it, quadratic on a deep document.
             $subject = $this->subjectConditions($compounds, 0, $usage);
 
-            return $subject === null || ! $this->withinListBounds($usage) ? null : '//'.$this->compoundXpath($subject);
+            return $subject === null || ! $this->isDecidable($usage) ? null : '//'.$this->compoundXpath($subject);
         }
 
         $xpath = '';
@@ -1739,7 +1784,7 @@ class CssParser
      * one ('' for the first, ' ' descendant, '>' child). Null when any part is unsupported. $nesting is the number of
      * argument lists around the selector, $usage what the whole selector uses of the list bounds so far.
      *
-     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @param  array{lists: bool, tbody: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
      * @return non-empty-list<array{combinator: string, name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}>|null
      */
     private function compounds(string $selector, int $nesting, array &$usage): ?array
@@ -1762,6 +1807,8 @@ class CssParser
                 return null; // also after a trailing combinator
             }
 
+            $usage['tbody'] = $usage['tbody'] || $compound['name'] === 'tbody'
+                || ($combinator === '>' && $compound['name'] === 'tr' && in_array(end($compounds)['name'], ['table', '*'], true));
             $compounds[] = ['combinator' => $combinator, ...$compound];
             $whitespace = $this->skipWhitespace($selector, $position);
 
@@ -1790,7 +1837,7 @@ class CssParser
      * unsupported (null).
      *
      * @param  non-empty-list<array{combinator: string, name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}>  $compounds
-     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @param  array{lists: bool, tbody: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
      * @return array{name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}|null
      */
     private function subjectConditions(array $compounds, int $nesting, array &$usage): ?array
@@ -1892,11 +1939,15 @@ class CssParser
         return $compound['name'].($conditions === [] ? '' : '['.implode(' and ', $conditions).']');
     }
 
-    /** @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage */
-    private function withinListBounds(array $usage): bool
+    /**
+     * Whether a selector may be evaluated: one with a list only within the bounds, and not when an implied <tbody> matters.
+     *
+     * @param  array{lists: bool, tbody: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     */
+    private function isDecidable(array $usage): bool
     {
-        return ! $usage['lists'] || ($usage['arguments'] <= self::MAX_SELECTOR_ARGUMENTS && $usage['descendants'] <= self::MAX_LIST_DESCENDANTS
-            && $usage['walked'] <= self::MAX_WALKED_WEIGHT && $usage['weight'] <= self::MAX_LIST_WEIGHT);
+        return ! $usage['lists'] || (! $usage['tbody'] && $usage['arguments'] <= self::MAX_SELECTOR_ARGUMENTS
+            && $usage['descendants'] <= self::MAX_LIST_DESCENDANTS && $usage['walked'] <= self::MAX_WALKED_WEIGHT && $usage['weight'] <= self::MAX_LIST_WEIGHT);
     }
 
     /** @return array<string, array{value: string, important: bool}> cascaded declarations of the element itself */
@@ -3149,7 +3200,7 @@ class CssParser
      * declarations after a nested block form a later rule, as in browsers. The entries of nested blocks ($nested) and of
      * declarations after a nested block count against MAX_NESTED_RULE_BYTES.
      *
-     * @param  list<string>|string  $selectors
+     * @param  list<array{0: string, 1: array{0: int, 1: int, 2: int}}>|string  $selectors  weightedSelectors() or a prelude
      * @param  list<array{selector: string, properties: array<string, array{value: string, important: bool}>, specificity: array{0: int, 1: int, 2: int}, order: int, layer: int, sheet: int, conditional: bool, condition: 'preference'|'viewport'|null, maybe: bool}>  $rules
      * @param  'preference'|'viewport'|null  $condition
      */
@@ -3165,7 +3216,7 @@ class CssParser
             return;
         }
 
-        $selectors = is_string($selectors) ? $this->selectorList($selectors) : $selectors;
+        $selectors = is_string($selectors) ? $this->weightedSelectors($selectors) : $selectors;
         $segment = $position; // the declarations not added yet start here
 
         while (true) {
@@ -3229,7 +3280,7 @@ class CssParser
      * Add a rule per selector for the declarations. Entries added for nesting ($nested) count against
      * MAX_NESTED_RULE_BYTES: the first block that does not fit fills the budget and is dropped (truncated).
      *
-     * @param  list<string>|string  $selectors  a prelude is split only when there are declarations
+     * @param  list<array{0: string, 1: array{0: int, 1: int, 2: int}}>|string  $selectors  weightedSelectors(); a prelude is split only when there are declarations
      * @param  list<array{selector: string, properties: array<string, array{value: string, important: bool}>, specificity: array{0: int, 1: int, 2: int}, order: int, layer: int, sheet: int, conditional: bool, condition: 'preference'|'viewport'|null, maybe: bool}>  $rules
      * @param  'preference'|'viewport'|null  $condition
      */
@@ -3241,12 +3292,12 @@ class CssParser
             return;
         }
 
-        $selectors = is_string($selectors) ? $this->selectorList($selectors) : $selectors;
+        $selectors = is_string($selectors) ? $this->weightedSelectors($selectors) : $selectors;
 
         if ($nested) {
             $bytes = $this->nestedRuleBytes;
 
-            foreach ($selectors as $selector) {
+            foreach ($selectors as [$selector]) {
                 $bytes += strlen($selector) + self::NESTED_ENTRY_BYTES;
 
                 if ($bytes > self::MAX_NESTED_RULE_BYTES) {
@@ -3260,11 +3311,11 @@ class CssParser
             $this->nestedRuleBytes = $bytes;
         }
 
-        foreach ($selectors as $selector) {
+        foreach ($selectors as [$selector, $specificity]) {
             $rules[] = [
                 'selector' => $selector,
                 'properties' => $properties,
-                'specificity' => $this->calculateSpecificity($selector),
+                'specificity' => $specificity,
                 'order' => $orderOffset + count($rules),
                 'layer' => $this->currentLayer, // the id until rankLayers()
                 'sheet' => 0,
@@ -3277,14 +3328,15 @@ class CssParser
 
     /**
      * The selectors of a nested style rule: each selector of its list with every `&` replaced by a parent selector, in
-     * every combination; an `&` inside parentheses (an argument such as :not(&)) stands for the whole parent list
-     * instead. A selector without `&`, or starting with a combinator, is relative to the parent (`& .b`, `& > .b`). Null
-     * when they would be more than MAX_NESTED_SELECTOR_COMBINATIONS, one longer than MAX_NESTED_SELECTOR_BYTES, or their
-     * bytes do not fit into MAX_NESTED_RULE_BYTES (which they count against; the budget is then full): all three are known
-     * before any selector is built.
+     * every combination; an `&` inside parentheses (an argument such as :not(&)) stands for `:is()` of the whole parent
+     * list instead. A selector without `&`, or starting with a combinator, is relative to the parent (`& .b`, `& > .b`).
+     * Whichever parent is inserted, `&` has the specificity of the heaviest one. Null when they would be more than
+     * MAX_NESTED_SELECTOR_COMBINATIONS, one longer than MAX_NESTED_SELECTOR_BYTES, or their bytes do not fit into
+     * MAX_NESTED_RULE_BYTES (which they count against; the budget is then full): all three are known before any selector
+     * is built.
      *
-     * @param  list<string>  $parents
-     * @return list<string>|null
+     * @param  list<array{0: string, 1: array{0: int, 1: int, 2: int}}>  $parents  weightedSelectors()
+     * @return list<array{0: string, 1: array{0: int, 1: int, 2: int}}>|null
      */
     private function nestedSelectors(array $parents, string $prelude): ?array
     {
@@ -3298,9 +3350,11 @@ class CssParser
             return [];
         }
 
+        $heaviest = max(array_column($parents, 1));
+        $parents = array_column($parents, 0);
         $lengths = array_map('strlen', $parents);
         $longest = max($lengths);
-        $listBytes = $count === 1 ? $lengths[0] : array_sum($lengths) + 2 * $count + 3; // ":is(a, b)"
+        $listBytes = array_sum($lengths) + 2 * $count + 3; // ":is(a, b)"
         $combinations = $cost = 0;
         $inArgument = false;
         $lists = [];
@@ -3309,6 +3363,7 @@ class CssParser
             [$parts, $arguments] = $this->nestingParts($selector);
 
             if ($arguments === [] || str_contains('>+~', $selector[0])) {
+                $selector = '& '.$selector;
                 $parts[0] = ' '.$parts[0];
                 array_unshift($parts, '');
                 array_unshift($arguments, false);
@@ -3333,7 +3388,7 @@ class CssParser
             $combinations += $expansions;
             $cost += $expansions * $bytes;
             $inArgument = $inArgument || in_array(true, $arguments, true);
-            $lists[] = [$parts, $arguments];
+            $lists[] = [$parts, $arguments, $this->specificity($selector, $heaviest)];
         }
 
         if ($this->nestedRuleBytes + $cost > self::MAX_NESTED_RULE_BYTES) {
@@ -3343,10 +3398,10 @@ class CssParser
         }
 
         $this->nestedRuleBytes += $cost;
-        $list = $count > 1 && $inArgument ? [':is('.implode(', ', $parents).')'] : [$parents[0]];
+        $list = $inArgument ? [':is('.implode(', ', $parents).')'] : [];
         $selectors = [];
 
-        foreach ($lists as [$parts, $arguments]) {
+        foreach ($lists as [$parts, $arguments, $specificity]) {
             $built = [array_shift($parts)];
 
             foreach ($parts as $index => $part) {
@@ -3361,7 +3416,9 @@ class CssParser
                 $built = $next;
             }
 
-            array_push($selectors, ...$built);
+            foreach ($built as $selector) {
+                $selectors[] = [$selector, $specificity];
+            }
         }
 
         return $selectors;
@@ -3409,6 +3466,16 @@ class CssParser
         $parts[] = substr($selector, $start);
 
         return [$parts, $arguments];
+    }
+
+    /**
+     * The selectors of a prelude (selectorList()), each with its specificity.
+     *
+     * @return list<array{0: string, 1: array{0: int, 1: int, 2: int}}>
+     */
+    private function weightedSelectors(string $prelude): array
+    {
+        return array_map(fn (string $selector): array => [$selector, $this->calculateSpecificity($selector)], $this->selectorList($prelude));
     }
 
     /**
@@ -3504,7 +3571,7 @@ class CssParser
         $compounds = $this->compounds($selector, 0, $usage);
         $subject = $compounds === null ? null : $this->subjectConditions($compounds, 0, $usage);
 
-        if ($subject === null || ! $this->withinListBounds($usage)) {
+        if ($subject === null || ! $this->isDecidable($usage)) {
             return null;
         }
 
@@ -5826,10 +5893,11 @@ class CssParser
     /**
      * The compound at $position as XPath: its node test, the conditions that need no ancestor beyond its parents (`tests`)
      * and those of argument lists that walk up its ancestors (`walks`). `closed`: every walk that holds for an element
-     * holds for its descendants too. `weight`: of the simple selectors in the tests (SIMPLE_SELECTOR_WEIGHT). `tokens`: its first id and first
-     * class (decoded), not those inside [...] or :not(...). Null when a part is unsupported or there is no compound.
+     * holds for its descendants too. `weight`: of the simple selectors in the tests (SIMPLE_SELECTOR_WEIGHT). `tokens`: its
+     * first id and first class (decoded), not those inside [...] or :not(...). Null when a part is unsupported or there is
+     * no compound.
      *
-     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @param  array{lists: bool, tbody: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
      * @return array{name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}|null
      */
     private function compoundAt(string $selector, int &$position, int $nesting, array &$usage): ?array
@@ -5872,6 +5940,10 @@ class CssParser
             $compound['tokens'] += $list['tokens'];
         }
 
+        if ($compound['weight'] === 0) {
+            $usage['weight']++; // `*`: nothing to test, but still a step of the expression, whose depth is limited
+        }
+
         return $position === $start ? null : $compound;
     }
 
@@ -5883,7 +5955,7 @@ class CssParser
      * a user-action state anywhere (`a:not(:visited)` is not decided at rest) or an argument that makes the whole
      * selector invalid (:not() is not forgiving).
      *
-     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @param  array{lists: bool, tbody: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
      * @return array{tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}|null
      */
     private function argumentList(string $selector, int &$position, int $nesting, array &$usage): ?array
@@ -5969,7 +6041,7 @@ class CssParser
      * The simple selector at $position as an XPath condition, null when it is unsupported or a list (argumentList()).
      *
      * @param  array{id?: string, class?: string}  $tokens  receives the compound's first id and first class (decoded)
-     * @param  int  $weight  receives the weight of a :not(<compound>)
+     * @param  int  $weight  receives the weight when it is not SIMPLE_SELECTOR_WEIGHT
      */
     private function simplePredicate(string $selector, int &$position, array &$tokens, int &$weight): ?string
     {
@@ -5991,7 +6063,7 @@ class CssParser
         }
 
         if ($char === '[') {
-            $pattern = '/\[\s*([a-zA-Z_:][\w:.-]*)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|\'([^\']*)\'|('.$ident.'))\s*)?\]/A';
+            $pattern = '/\[\s*([a-zA-Z_:][\w:.-]*)\s*(?:([~|^$*]?=)\s*(?:"((?:[^"\\\\]|\\\\.)*+)"|\'((?:[^\'\\\\]|\\\\.)*+)\'|('.$ident.'))\s*)?\]/As';
 
             if (preg_match($pattern, $selector, $m, 0, $position) !== 1) {
                 return null;
@@ -5999,7 +6071,12 @@ class CssParser
 
             $position += strlen($m[0]);
 
-            return $this->attributePredicate(strtolower($m[1]), $m[2] ?? '', ($m[3] ?? '').($m[4] ?? '').$this->unescape($m[5] ?? ''));
+            $attribute = strtolower($m[1]);
+            $operator = $m[2] ?? '';
+            $weight *= in_array($operator, ['', '='], true) ? 1 : 2; // searching a value and folding its case take longer
+            $weight *= $operator !== '' && in_array($attribute, self::CASE_INSENSITIVE_ATTRIBUTES, true) ? 2 : 1;
+
+            return $this->attributePredicate($attribute, $operator, $this->unescapeString(($m[3] ?? '').($m[4] ?? '')).$this->unescape($m[5] ?? ''));
         }
 
         if ($char !== ':' || ($selector[$position + 1] ?? '') === ':') {
@@ -6038,7 +6115,13 @@ class CssParser
 
     private function attributePredicate(string $attribute, string $operator, string $value): ?string
     {
-        $attr = '@'.$attribute;
+        $attr = $raw = '@'.$attribute;
+
+        if ($value !== '' && in_array($attribute, self::CASE_INSENSITIVE_ATTRIBUTES, true)) {
+            $attr = 'translate('.$attr.', "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")';
+            $value = strtolower($value);
+        }
+
         $literal = HtmlDocument::xpathLiteral($value);
 
         return match ($operator) {
@@ -6046,7 +6129,7 @@ class CssParser
             '=' => $attr.'='.$literal,
             '~=' => $value === '' || preg_match('/\s/', $value) === 1 ? 'false()' : 'contains(concat(" ", normalize-space('.$attr.'), " "), '.HtmlDocument::xpathLiteral(' '.$value.' ').')',
             '^=' => $value === '' ? 'false()' : 'starts-with('.$attr.', '.$literal.')',
-            '$=' => $value === '' ? 'false()' : 'substring('.$attr.', string-length('.$attr.') - '.strlen($value).' + 1) = '.$literal,
+            '$=' => $value === '' ? 'false()' : 'substring('.$attr.', string-length('.$raw.') - '.mb_strlen($value, 'UTF-8').' + 1) = '.$literal,
             '*=' => $value === '' ? 'false()' : 'contains('.$attr.', '.$literal.')',
             '|=' => '('.$attr.'='.$literal.' or starts-with('.$attr.', '.HtmlDocument::xpathLiteral($value.'-').'))',
             default => null,
@@ -6086,6 +6169,20 @@ class CssParser
     private function unescape(string $identifier): string
     {
         return preg_replace('/\\\\(.)/s', '$1', $identifier) ?? $identifier;
+    }
+
+    /** The value of a quoted string: hex escapes with their optional whitespace, other escapes, and escaped line breaks, which are dropped. */
+    private function unescapeString(string $string): string
+    {
+        return preg_replace_callback('/\\\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|([\n\r\f])|(.))/s', function (array $m): string {
+            $code = (int) hexdec($m[1]);
+
+            return match (true) {
+                isset($m[3]) => $m[3],
+                isset($m[2]) => '',
+                default => $code === 0 || $code > 0x10FFFF || ($code >= 0xD800 && $code <= 0xDFFF) ? "\u{FFFD}" : (string) mb_chr($code, 'UTF-8'),
+            };
+        }, $string) ?? $string;
     }
 
     private function skipWhitespace(string $css, int &$position): bool

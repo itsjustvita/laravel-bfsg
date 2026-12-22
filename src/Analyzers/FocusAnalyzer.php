@@ -22,6 +22,9 @@ class FocusAnalyzer extends BaseAnalyzer
     /** Outline style keywords (none and hidden are handled separately). */
     private const OUTLINE_STYLES = ['auto', 'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', 'outset'];
 
+    /** User-action pseudo-classes outside strings and escapes. */
+    private const USER_ACTION_STATE = '/(?:\\\\.|"[^"]*+"|\'[^\']*+\')(*SKIP)(*FAIL)|:(?:hover|focus-visible|focus-within|focus|active|visited)(?![\w-])/is';
+
     protected string $key = 'focus';
 
     protected string $description = 'Visible keyboard focus';
@@ -140,7 +143,7 @@ class FocusAnalyzer extends BaseAnalyzer
             return null;
         }
 
-        $expression = $parser->simpleSelectorToXpath($base);
+        $expression = $this->expressionDuringFocus($parser, $base);
 
         if ($expression === null) {
             return Severity::Error;
@@ -185,7 +188,7 @@ class FocusAnalyzer extends BaseAnalyzer
             $parts = [];
 
             foreach ($outlines as $outline) {
-                if ($outline['base'] === '' || isset($matching($outline['base'])[$id])) {
+                if ($outline['base'] === '' || $outline['base'] === $base || isset($matching($outline['base'])[$id])) {
                     $parts[] = $outline['parts'];
                 }
             }
@@ -202,6 +205,18 @@ class FocusAnalyzer extends BaseAnalyzer
         }
 
         return $severity;
+    }
+
+    /**
+     * The elements a base selector can match while they have focus: a user-action state in it (`:is(:focus, :hover)`) may
+     * hold then, while the parser evaluates selectors at rest, where it never does. Null when that cannot be evaluated,
+     * as with a state next to a :not().
+     */
+    private function expressionDuringFocus(CssParser $parser, string $base): ?string
+    {
+        $stateless = preg_replace(self::USER_ACTION_STATE, ':where(*)', $base);
+
+        return $stateless === null || ($stateless !== $base && stripos($base, ':not(') !== false) ? null : $parser->simpleSelectorToXpath($stateless);
     }
 
     /**
@@ -294,19 +309,19 @@ class FocusAnalyzer extends BaseAnalyzer
      */
     protected function focusSelector(string $selector): ?array
     {
-        $normalized = strtolower(trim(preg_replace('/\s+/', ' ', $selector) ?? $selector));
+        $normalized = trim(preg_replace('/\s+/', ' ', $selector) ?? $selector); // its case is kept: class names and ids are case-sensitive
 
-        if (str_contains($normalized, ':not(:focus-visible)')) {
+        if (stripos($normalized, ':not(:focus-visible)') !== false) {
             return null;
         }
 
-        if (preg_match('/^(.*?):(focus(?:-visible|-within)?)$/', $normalized, $m) !== 1) {
+        if (preg_match('/^(.*?):(focus(?:-visible|-within)?)$/i', $normalized, $m) !== 1) {
             return null;
         }
 
         $base = trim($m[1]);
 
-        return ['base' => $base === '*' ? '' : $base, 'selector' => $normalized, 'within' => $m[2] === 'focus-within'];
+        return ['base' => $base === '*' ? '' : $base, 'selector' => $normalized, 'within' => strtolower($m[2]) === 'focus-within'];
     }
 
     /**

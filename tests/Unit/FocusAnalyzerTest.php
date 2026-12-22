@@ -107,6 +107,38 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         $this->assertHasViolation($this->analyze($this->styled('a:focus { outline: none } :where(.btn, button):focus-visible { outline: 2px solid #005fcc }')), 'focus.outline_removed', severity: Severity::Error);
     }
 
+    // Class names and ids are case-sensitive (CSS Modules): the base selector keeps its case, and so does the reported one.
+    public function test_the_case_of_a_selector_is_kept(): void
+    {
+        $button = '<button class="Btn_root__aB">Save</button>';
+
+        foreach ([':is(.Btn_root__aB,.x):focus-visible', '.Btn_root__aB:focus', 'BUTTON.Btn_root__aB:FOCUS'] as $selector) {
+            $violation = $this->assertHasViolation($this->analyze($this->styled($selector.'{outline:none}', $button)), 'focus.outline_removed', severity: Severity::Error);
+            $this->assertSame(['selector' => $selector], $violation->params);
+        }
+
+        $this->assertSame([], $this->analyze($this->styled('.btn_root__ab:focus{outline:none}', $button)), 'another class');
+        $this->assertSame([], $this->analyze($this->styled('.Btn_root__aB:focus{outline:none} button:Focus-Visible{box-shadow:0 0 0 3px #005fcc}', $button)));
+        $this->assertSame([], $this->analyze($this->styled('.Btn_root__aB:focus:NOT(:focus-visible){outline:none}', $button)), 'a reset for the mouse only');
+    }
+
+    // A user-action state in the base (`:is(:focus, :hover)`) never holds at rest, but may while the element has focus.
+    public function test_a_state_in_the_base_keeps_the_error(): void
+    {
+        $button = '<button class="b">Save</button>';
+        $reset = 'button:is(:focus,:hover):focus-visible{outline:none}';
+
+        foreach ([$reset, 'button:is(.none,:hover):focus{outline:none}', ':where(:hover,:active):focus{outline:none}', 'button:not(.x):is(:focus,:hover):focus{outline:none}', 'button:not(:hover,.x):focus{outline:none}',
+            $reset.' .b:focus-visible{outline-style:none} .c:focus{box-shadow:0 0 0 3px #005fcc}', 'button:is(:focus,:hover):focus{outline-width:0} button:focus{outline-style:solid}'] as $css) {
+            $this->assertHasViolation($this->analyze($this->styled($css, $button)), 'focus.outline_removed', severity: Severity::Error);
+        }
+
+        foreach ([$reset.' button:focus-visible{box-shadow:0 0 0 3px #005fcc}', $reset.' .b:focus{outline-style:solid}', $reset.' :focus-visible{outline:2px solid #005fcc}',
+            $reset.' button:is(:focus,:hover):focus-visible{outline:2px solid #005fcc}', 'a:is(:focus,:hover):focus{outline:none}'] as $css) {
+            $this->assertSame([], $this->analyze($this->styled($css, $button)), $css);
+        }
+    }
+
     public function test_resets_for_selectors_that_match_nothing_are_ignored(): void
     {
         $this->assertSame([], $this->analyze($this->styled('.unused:focus { outline: none }')));

@@ -306,6 +306,11 @@ class CssParserTest extends TestCase
             'case and commas in strings' => ['a:IS([title="#x,.y"], b)', [0, 1, 1]],
             'an escaped comma and parenthesis' => [':is(.a\\,b, .c\\))', [0, 1, 0]],
             ':nth-child() keeps its count' => ['li:nth-child(2 of .x)', [0, 2, 1]],
+            'the types of :nth-child(… of S)' => [':nth-child(1 of p.y)', [0, 2, 1]],
+            'the heaviest S' => ['ul :NTH-last-child(2n + 1 OF .a, p.b.c, i)', [0, 3, 2]],
+            ':nth-child() without S' => ['li:nth-child( odd ) a:nth-child(even)', [0, 2, 2]],
+            'namespace prefixes' => ['svg|a *|b |c', [0, 0, 3]],
+            'a list inside S' => [':nth-child(even of :is(#a, p) i)', [1, 1, 1]],
             'an unclosed list' => [':is(.a .b', [0, 2, 0]],
             'relative :has()' => ['h2:has(+ p.x)', [0, 1, 2]],
         ];
@@ -419,6 +424,63 @@ class CssParserTest extends TestCase
         }
     }
 
+    // libxml does not insert the <tbody> a browser implies: a list that depends on it is not decided. Plain selectors are, as before.
+    public function test_argument_lists_that_depend_on_an_implied_tbody_are_null(): void
+    {
+        $parser = new CssParser;
+
+        foreach ([':where(table > tr) td', ':where(tbody > tr) td', ':is(thead, tbody) td', ':is(.t > tr) td', 'td:not(table > tr > td, .n)', 'tbody td:is(.a, .b)', ':is(table, .t) > tr td'] as $selector) {
+            $this->assertNull($parser->simpleSelectorToXpath($selector), $selector);
+            $this->assertNull($parser->matchExpression($selector), $selector);
+        }
+
+        foreach (['table > tr td', 'tbody > tr td', 'tr:not(tbody)', ':where(thead > tr) th', ':where(table tr) td', ':is(tr > td)'] as $selector) {
+            $this->assertNotNull($parser->simpleSelectorToXpath($selector), $selector);
+        }
+
+        $table = '<table><tr><td id="t">x</td></tr></table>';
+        $this->assertSame(['colour'], $this->uncertaintyOf(':where(tbody > tr) td{color:#aaa}', $table), 'a browser matches');
+        $this->assertSame(['colour'], $this->uncertaintyOf(':where(table > tr) td{color:#aaa}', $table), 'a browser does not');
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: bool}> selector, attributes of a <button> and whether a browser matches it */
+    public static function attributeValueSelectors(): array
+    {
+        return [
+            'type in another case' => ['[type="submit"]', 'type="SUBMIT"', true],
+            'the selector in another case' => ['[type=SUBMIT]', 'type="submit"', true],
+            'negated in a list' => ['button:not([type="submit"], .n)', 'type="SUBMIT"', false],
+            'dir in a list' => [':where([dir="rtl"], [dir="rtl"] *)', 'dir="RTL"', true],
+            'a language prefix' => ['[lang|=de]', 'lang="DE-at"', true],
+            'the start of rel' => ['[rel^=No]', 'rel="nofollow"', true],
+            'the end of rel' => ['[rel$=OW]', 'rel="nofollow"', true],
+            'a part of rel' => ['[rel*=FOLL]', 'rel="nofollow"', true],
+            'a word of rel' => ['[rel~=B]', 'rel="a b"', true],
+            'an empty value of a missing attribute' => ['[type=""]', '', false],
+            'an empty value' => ['[type=""]', 'type=""', true],
+            'only ASCII letters fold' => ['[type="Ä"]', 'type="ä"', false],
+            'a data attribute keeps its case' => ['[data-x="a"]', 'data-x="A"', false],
+            'title keeps its case' => ['button:not([title="a"], .n)', 'title="A"', true],
+            'an escaped colon in quotes' => ['[class~="md\\:x"]', 'class="md:x"', true],
+            'negated in a list, with an escape' => ['button:not([class~="md\\:x"], .n)', 'class="md:x"', false],
+            'single quotes' => ["[title='a\\'b']", 'title="a\'b"', true],
+            'escaped quotes and brackets' => ['[title="a\\"] b"]', "title='a\"] b'", true],
+            'a hex escape in quotes' => ['[title="\\32 xl\\3a y"]', 'title="2xl:y"', true],
+            'an escaped line break in quotes' => ["[title=\"a\\\nb\"]", 'title="ab"', true],
+            'the end in characters, not bytes' => ['[title$="ß"]', 'title="Fuß"', true],
+        ];
+    }
+
+    #[DataProvider('attributeValueSelectors')]
+    public function test_attribute_values_are_compared_as_a_browser_does(string $selector, string $attributes, bool $matches): void
+    {
+        $document = HtmlDocument::fromHtml('<html><body><button '.$attributes.'>x</button></body></html>');
+        $expression = (new CssParser)->simpleSelectorToXpath($selector);
+
+        $this->assertNotNull($expression);
+        $this->assertCount($matches ? 1 : 0, $document->query($expression));
+    }
+
     /** @return array<string, array{0: string, 1: string}> D1: a selector at a bound of the argument lists and the same one beyond it */
     public static function argumentListBounds(): array
     {
@@ -434,8 +496,12 @@ class CssParserTest extends TestCase
             'descendant combinators in several arguments' => [':is(.a *, .b *):not(.c *, .d *)', ':is(.a *, .b *):not(.c *, .d *, .e *)'],
             'simple selectors tested on every ancestor' => [$list(6).' p', $list(7).' p'],
             'types tested on every ancestor cost a third' => [$list(16, 'x-').' p', ':is(.b.c, '.substr($list(13, 'x-'), 4).' p'],
+            'values compared in any case cost more' => [':is([type=a], [type=b], [dir=c]) p', ':is([type=a], [type=b], [dir=c], i) p'],
+            'searched values too' => [':is([data-a^=a], [data-b*=b], [class$=c]) p', ':is([data-a^=a], [data-b*=b], [class$=c], i) p'],
+            'and both together most' => [':is([lang|=a], .b.c) p', ':is([lang|=a], [rel~=b]) p'],
             'simple selectors tested on every ancestor, in the lists' => [':is(.a.b.c *, .d.e.f *)', ':is(.a.b.c *, .d.e.f.g *)'],
             'simple selectors' => [':is(.a'.str_repeat('.b', 127).')', ':is(.a'.str_repeat('.b', 128).')'],
+            'universal compounds' => [':is(.a)'.str_repeat(' > *', 378).' > .c', ':is(.a)'.str_repeat(' > *', 379).' > .c'],
             'empty lists count as an argument each' => ['p'.str_repeat(':where()', 64), 'p'.str_repeat(':where()', 65)],
             'bytes of a list' => [':is(.a'.str_repeat(' ', 4094).')', ':is(.a'.str_repeat(' ', 4095).')'],
             'walks inside a walk' => ['.c:where(.dark, .dark *) p', '.c:where(.dark > *, .dark *) p'],
@@ -450,6 +516,18 @@ class CssParserTest extends TestCase
 
         $this->assertNotNull($parser->simpleSelectorToXpath($within));
         $this->assertNull($parser->simpleSelectorToXpath($beyond));
+    }
+
+    // libxml limits the depth of an XPath expression: the longest chain within the bounds is evaluated without an error.
+    public function test_the_longest_chain_with_an_argument_list_is_evaluated(): void
+    {
+        $document = HtmlDocument::fromHtml('<html><body><p class="c">x</p></body></html>');
+        $selector = ':is(.a)'.str_repeat(' > *', 378).' > .c';
+        $parser = new CssParser;
+
+        $this->assertSame([], $document->query($parser->simpleSelectorToXpath($selector)));
+        $this->assertSame('false', $document->xpath()->evaluate('string(boolean('.$parser->matchExpression($selector)['expression'].'))', $document->query('//p')[0]));
+        $this->assertSame(['colour'], $this->uncertaintyOf(':is(.a)'.str_repeat(' > *', 1500).' > .c{color:#111}', '<div class="a"><p id="t" class="c">x</p></div>'), 'a maybe rule beyond them');
     }
 
     // Selectors without a list keep no bound: a chain of :not(<compound>) and any number of combinators, as before.
@@ -472,6 +550,7 @@ class CssParserTest extends TestCase
         $this->assertSame('#00aa00', $this->colors('.b :is(p, #none){color:#0a0} p.a.a{color:#a00}', $body)[0], 'the heaviest argument counts, whichever matched');
         $this->assertSame(['colour'], $this->uncertaintyOf('p{color:#a00} .a:where(#none, .b *):nth-child(1){color:#0a0}', $body), 'a maybe rule of (0,2,0)');
         $this->assertSame([], $this->uncertaintyOf('p{color:#a00} :where(.a:nth-child(1)){color:#0a0}', $body), 'a maybe rule of (0,0,0) cannot win');
+        $this->assertSame(['colour'], $this->uncertaintyOf('div p.a.a{color:#a00} p:nth-child(1 of p.a){color:#0a0}', $body), 'a maybe rule of (0,2,2) wins in a browser');
     }
 
     // daisyUI 5 declares its default theme on `:where(:root)`: every element inherits it, and a theme attribute wins.
@@ -1147,13 +1226,43 @@ class CssParserTest extends TestCase
         $this->assertSame(['.a:hover', '.b:hover'], $this->selectors('.a,.b{&:hover{color:red}}'));
         $this->assertSame(['.a + .a', '.a + .b', '.b + .a', '.b + .b'], $this->selectors('.a,.b{& + &{color:red}}'), 'every ampersand stands for each parent selector');
         $this->assertSame(['.c:not(:is(.a, .b))'], $this->selectors('.a,.b{.c:not(&){color:red}}'), 'in an argument it stands for the whole list');
-        $this->assertSame(['.c:not(.a)', ':is(.a > *)'], $this->selectors('.a{.c:not(&){color:red} :is(& > *){color:red}}'));
+        $this->assertSame(['.c:not(:is(.a))', ':is(:is(.a) > *)'], $this->selectors('.a{.c:not(&){color:red} :is(& > *){color:red}}'), 'a single parent too');
 
         $list = fn (string $prefix): string => implode(',', array_map(fn (int $i): string => ".$prefix$i", range(1, 6)));
         $parser = new CssParser;
 
         $this->assertSame([], $parser->parseStylesheet($list('a').'{'.$list('b').'{color:red}}'));
         $this->assertTrue($parser->isTruncated(), 'the skipped rule makes the results approximate');
+    }
+
+    // An `&` in an argument is `:is(<parent>)`: pasted as text, a parent with a combinator would lose its own ancestors to the argument.
+    public function test_nesting_selector_in_an_argument_is_one_compound(): void
+    {
+        $dark = '<div class="card dark"><p id="t" class="title">x</p></div>';
+        $light = '<div class="card"><p id="t" class="title">x</p></div>';
+
+        $this->assertSame(['#000000', '#ffffff', false], $this->colors('.card .title{&:not(.dark &){color:#aaa}}', $dark), '.dark is the card itself');
+        $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('.card .title{&:not(.dark &){color:#aaa}}', $light));
+        $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('.card .title{:is(.dark &){color:#aaa}}', $dark));
+        $this->assertSame(['#000000', '#ffffff', false], $this->colors('.card .title{:is(.dark &){color:#aaa}}', $light));
+        $this->assertSame(['#000000', '#ffffff', false], $this->colors('p{&:not(.x&, .n){color:#aaa}}', '<p id="t" class="x">x</p>'), '`.x&` is p.x, not .xp');
+        $this->assertSame(['#aaaaaa', '#ffffff', false], $this->colors('p{&:not(.x&, .n){color:#aaa}}', '<p id="t" class="y">x</p>'));
+    }
+
+    // `&` has the specificity of the heaviest parent, whichever one matches (CSS Nesting).
+    public function test_nesting_selector_counts_the_heaviest_parent(): void
+    {
+        $specificities = fn (string $css): array => array_column((new CssParser)->parseStylesheet($css), 'specificity', 'selector');
+
+        $this->assertSame(['.card:hover' => [1, 1, 0], '#x:hover' => [1, 1, 0]], $specificities('.card, #x{&:hover{color:red}}'));
+        $this->assertSame(['.a b' => [1, 0, 1], '#x b' => [1, 0, 1]], $specificities('.a, #x{b{color:red}}'), 'the implied one too');
+        $this->assertSame(['.a > b i' => [1, 0, 2], '#x > b i' => [1, 0, 2]], $specificities('.a, #x{> b{i{color:red}}}'), 'at every level');
+        $this->assertSame(['.a' => [0, 1, 0], '#x' => [1, 0, 0]], $specificities('.a, #x{color:red}'), 'the parents themselves keep their own');
+        $this->assertSame([[1, 0, 0], [1, 0, 0]], array_column((new CssParser)->parseStylesheet('.a, #x{@media (min-width:1px){& {color:red}}}'), 'specificity'));
+        $this->assertSame([[0, 1, 0], [0, 1, 0]], array_column((new CssParser)->parseStylesheet('.a, #x{.c:where(&){color:red} .c:where(p &){color:red}}'), 'specificity'), ':where() counts nothing');
+
+        $css = '.card, #x{&:is(.dark *){color:#111}} p.card.w{color:#aaa}';
+        $this->assertSame(['#111111', '#ffffff', false], $this->colors($css, '<div class="dark"><p id="t" class="card w">x</p></div>'), '(1,1,0) beats (0,2,1)');
     }
 
     public function test_nested_media_inside_rule(): void

@@ -350,12 +350,12 @@ class ContrastPerformanceTest extends TestCase
         $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('contrast took %.2f s', $elapsed));
     }
 
-    /** 200 levels: 197 nested `div.a.b` with 4 800 paragraphs in the innermost one; an element before them carries .q1 … .q70, so no rule is dropped as unable to match. */
+    /** 200 levels: 197 nested `div.a.b[lang]` with 4 800 paragraphs in the innermost one; an element before them carries .q1 … .q70, so no rule is dropped as unable to match. */
     private static function deepPage(string $css, string $paragraph = '<p class="c x">t</p>'): HtmlDocument
     {
         $carrier = '<i class="'.implode(' ', array_map(fn (int $i): string => "q$i", range(1, 70))).'"></i>';
 
-        return HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en"><head><title>Deep</title><style>'.$css.'</style></head><body>'.$carrier.str_repeat('<div class="a b">', 197)
+        return HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en"><head><title>Deep</title><style>'.$css.'</style></head><body>'.$carrier.str_repeat('<div class="a b" lang="de-AT">', 197)
             .implode('', array_map(fn (int $i): string => sprintf($paragraph, $i % 2000), range(1, 4800))).str_repeat('</div>', 197).'</body></html>');
     }
 
@@ -371,6 +371,7 @@ class ContrastPerformanceTest extends TestCase
             'the same negated' => ['.x:not(.q1 *, .q2 *, .q3 *, .q4 *)', 4800],
             '6 classes on every ancestor' => [':is('.$arguments(1, 6).') .x', 0],
             '16 types on every ancestor' => [':is('.implode(',', ['nav', 'main', 'aside', 'article', 'section', 'header', 'footer', 'form', 'ul', 'ol', 'dl', 'table', 'figure', 'details', 'fieldset', 'i']).') .x', 0],
+            'searched attribute values on every ancestor' => [':is([lang|=fr], [class$=q]) .x', 0],
             'a chain of 6 parents on every ancestor' => [':is(.q1 > .a > .a > .a > .a > .a *)', 0],
             'every bound at once' => [':is('.$arguments(1, 13).',.a.b.q1 *):is('.$arguments(17, 28).',.q2 *):not('.$arguments(33, 45).',.q3 *):not('.$arguments(49, 61).',.q4 *)', 0],
             '128 simple selectors' => ['.x:is('.str_repeat('.c', 126).'.q1)', 0],
@@ -457,6 +458,29 @@ class ContrastPerformanceTest extends TestCase
         $elapsed = microtime(true) - $start;
 
         $this->assertLessThan(PerformanceBudget::seconds(0.5), $elapsed, sprintf('took %.2f s', $elapsed));
+    }
+
+    // D2: runs of characters that start no simple selector are read once; a rule's specificity is computed before any deadline.
+    #[Group('performance')]
+    public function test_specificity_of_long_runs_stays_in_budget(): void
+    {
+        $parser = new CssParser;
+        $start = microtime(true);
+
+        foreach (['0', '-', '_', '|', '%', "\x01", '[', ']', '(', ')', ':', '.', '#', '*', '&', ',', '\\', '"', 'a|', '-|', '0a', ':-', '\xC3\xBC', ' of', '[a="', '.a|0-'] as $run) {
+            $run = str_repeat($run, intdiv(150000, strlen($run)));
+            $parser->calculateSpecificity($run);
+            $parser->calculateSpecificity(':nth-child(1 of '.$run);
+            $parser->calculateSpecificity('a'.$run.'.b');
+        }
+
+        $elapsed = microtime(true) - $start;
+        $this->assertLessThan(PerformanceBudget::seconds(2.0), $elapsed, sprintf('took %.2f s', $elapsed));
+
+        $start = microtime(true);
+        $this->assertCount(2, $parser->parseStylesheet(str_repeat('0', 150000).'{color:#111} '.str_repeat('-', 150000).'{color:#111}'));
+        $elapsed = microtime(true) - $start;
+        $this->assertLessThan(PerformanceBudget::seconds(0.3), $elapsed, sprintf('parsing took %.2f s', $elapsed));
     }
 
     // C9: the attribute-value scan is one pass; unclosed brackets, nested quotes and long values do not backtrack.
