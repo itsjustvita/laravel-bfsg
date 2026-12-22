@@ -1226,6 +1226,121 @@ class CssParserTest extends TestCase
         $this->assertSame(['#000000', '#123456', false], $this->colors('.p{background:#123456} .m{background-color:inherit} .c{background-color:inherit}', '<div class="p"><div class="m"><p class="c" id="t">x</p></div></div>'), 'an inherited inherit');
     }
 
+    /** @return array{0: string, 1: string, 2: list<string>} foreground hex, background hex and uncertainty of #t in a whole page */
+    private function pageColors(string $html): array
+    {
+        $document = HtmlDocument::fromHtml('<!DOCTYPE html>'.$html);
+        $colors = (new CssParser)->parse($document)->resolveColors($this->target($document));
+
+        return [$colors['foreground']->toHex(), $colors['background']->toHex(), $colors['uncertainty']];
+    }
+
+    // D3 control: these results are the same with and without support for color-scheme.
+    public function test_pages_without_an_applying_color_scheme_keep_a_light_canvas(): void
+    {
+        $light = ['#000000', '#ffffff', []];
+
+        $this->assertSame($light, $this->pageColors('<html><body><p id="t">x</p></body></html>'));
+        $this->assertSame($light, $this->pageColors('<html><head><meta name="viewport" content="dark"><style>p{color:initial}</style></head><body><p id="t">x</p></body></html>'));
+        $this->assertSame($light, $this->pageColors('<html><head><style>@media (prefers-color-scheme: dark){:root{color-scheme:dark}}</style></head><body><p id="t">x</p></body></html>'), 'another theme');
+        $this->assertSame($light, $this->pageColors('<html><head><style media="(prefers-color-scheme: dark)">:root{color-scheme:dark}</style></head><body><p id="t">x</p></body></html>'));
+        $this->assertSame($light, $this->pageColors('<html><head><style>.dark{color-scheme:dark}</style></head><body><p id="t">x</p></body></html>'), 'no element is .dark');
+        $this->assertSame(['#999999', '#ffffff', []], $this->pageColors('<html style="color-scheme:dark"><head><style>body{background:#fff;color:#999}</style></head><body><p id="t">x</p></body></html>'), 'explicit colours are measured as declared');
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2?: string}> D3: a page, the text colour of #t and the canvas, both as Chromium 161 paints them */
+    public static function colorSchemes(): array
+    {
+        [$dark, $light] = [['#ffffff', '#121212'], ['#000000', '#ffffff']];
+        $p = '<body><p id="t">x</p></body></html>';
+        $root = fn (string $value, string $head = ''): string => "<html style=\"$value\"><head>$head</head>$p";
+        $rule = fn (string $css, string $attributes = '', string $body = '<p id="t">x</p>'): string => "<html$attributes><head><style>$css</style></head><body>$body</body></html>";
+        $meta = fn (string ...$contents): string => implode('', array_map(fn (string $content): string => "<meta name=\"color-scheme\" content=\"$content\">", $contents));
+
+        return [
+            'dark' => [$rule('html{color-scheme:dark}'), ...$dark],
+            'dark on :root' => [$rule(':root{color-scheme:dark}'), ...$dark],
+            'dark by a class of the root' => [$rule('.dark{color-scheme:dark}', ' class="dark"'), ...$dark],
+            'dark in the style attribute' => [$root('color-scheme:dark'), ...$dark],
+            'only dark' => [$root('color-scheme:only dark'), ...$dark],
+            'dark only' => [$root('color-scheme:dark only'), ...$dark],
+            'an unknown scheme besides' => [$root('color-scheme:dark foo'), ...$dark],
+            'any case' => [$root('color-scheme:DARK'), ...$dark],
+            'var()' => [$root('--s:dark;color-scheme:var(--s)'), ...$dark],
+            'light dark: a visitor without a preference' => [$root('color-scheme:light dark'), ...$light],
+            'dark light' => [$root('color-scheme:dark light'), ...$light],
+            'an unknown scheme' => [$root('color-scheme:foo'), ...$light],
+            'a comma: invalid' => [$root('color-scheme:dark,light'), ...$light],
+            'only alone: invalid' => [$root('color-scheme:only'), ...$light],
+            'only in the middle: invalid' => [$root('color-scheme:dark only foo'), ...$light],
+            'normal in a list: invalid' => [$root('color-scheme:dark normal'), ...$light],
+            'an invalid declaration is dropped, a lighter rule applies' => [$rule('html{color-scheme:dark}', ' style="color-scheme:dark,light"'), ...$dark],
+            'an invalid declaration is dropped inside a block' => [$root('color-scheme:dark;color-scheme:dark,light'), ...$dark],
+            'invalid at computed-value time: normal, not the lighter rule' => [$rule('html{color-scheme:dark}', ' style="color-scheme:var(--no)"'), ...$light],
+            'the cascade decides' => [$rule('html{color-scheme:dark} :root{color-scheme:light}'), ...$light],
+            'only the body' => [$rule('body{color-scheme:dark}'), ...$light],
+            'only a nested element' => [$rule('div{color-scheme:dark}', body: '<div><p id="t">x</p></div>'), ...$light],
+            'color: initial on a dark root' => [$rule('html{color-scheme:dark} p{color:initial}'), ...$dark],
+            'color: initial in a nested dark element' => [$rule('div{color-scheme:dark} p{color:initial}', body: '<div><p id="t">x</p></div>'), '#ffffff', '#ffffff'],
+            'color: initial in a nested light element' => [$rule('html{color-scheme:dark} div{color-scheme:light} p{color:initial}', body: '<div><p id="t">x</p></div>'), '#000000', '#121212'],
+            'color: initial below color-scheme: normal' => [$rule('html{color-scheme:dark} div{color-scheme:normal} p{color:initial}', body: '<div><p id="t">x</p></div>'), '#000000', '#121212'],
+            'color: initial below color-scheme: unset' => [$rule('html{color-scheme:dark} div{color-scheme:unset} p{color:initial}', body: '<div><p id="t">x</p></div>'), ...$dark],
+            'color: initial below color-scheme: revert' => [$rule('html{color-scheme:dark} div{color-scheme:revert} p{color:initial}', body: '<div><p id="t">x</p></div>'), ...$dark],
+            'meta' => ['<html><head>'.$meta('dark')."</head>$p", ...$dark],
+            'meta only dark' => ['<html><head>'.$meta(' only dark ')."</head>$p", ...$dark],
+            'meta in the body, any case' => ['<html><body><meta name="Color-Scheme" content="DARK"><p id="t">x</p></body></html>', ...$dark],
+            'meta and normal' => [$root('color-scheme:normal', $meta('dark')), ...$dark],
+            'meta and initial' => [$root('color-scheme:initial', $meta('dark')), ...$dark],
+            'meta and inherit on the root' => [$root('color-scheme:inherit', $meta('dark')), ...$dark],
+            'meta and an invalid var()' => [$root('--s:dark,light;color-scheme:var(--s)', $meta('dark')), ...$dark],
+            'meta and light' => [$root('color-scheme:light', $meta('dark')), ...$light],
+            'meta and an unknown scheme' => [$root('color-scheme:foo', $meta('dark')), ...$light],
+            'the first meta' => ['<html><head>'.$meta('light', 'dark')."</head>$p", ...$light],
+            'the first meta, normal' => ['<html><head>'.$meta('normal', 'dark')."</head>$p", ...$light],
+            'an invalid meta is passed over' => ['<html><head>'.$meta('', 'only', 'dark, light', 'dark;', 'dark')."</head>$p", ...$dark],
+            'meta with a comma' => ['<html><head>'.$meta('dark, light')."</head>$p", ...$light],
+            'meta in a template' => ['<html><head><template>'.$meta('dark')."</template></head>$p", ...$light],
+            'meta in a noscript' => ['<html><head><noscript>'.$meta('dark')."</noscript></head>$p", ...$light],
+            'meta, nested normal' => [$rule('html{color-scheme:light} div{color-scheme:normal} p{color:initial}', body: $meta('dark').'<div><p id="t">x</p></div>'), '#ffffff', '#ffffff'],
+        ];
+    }
+
+    #[DataProvider('colorSchemes')]
+    public function test_color_scheme_sets_the_default_canvas_and_text_colour(string $html, string $foreground, string $background): void
+    {
+        $this->assertSame([$foreground, $background, []], $this->pageColors($html));
+    }
+
+    // D3: only verdicts that use a default are uncertain when the scheme is.
+    public function test_an_uncertain_color_scheme_makes_the_defaults_uncertain(): void
+    {
+        $page = fn (string $css, string $attributes = ''): array => $this->pageColors("<html$attributes><head><style>$css</style></head><body><i class=\"x\"></i><p id=\"t\">x</p></body></html>");
+        $maybe = ':root:has(.x){color-scheme:dark}';
+
+        $this->assertSame(['#000000', '#ffffff', ['backdrop', 'colour']], $page($maybe));
+        $this->assertSame(['#666666', '#ffffff', ['backdrop']], $page($maybe.'p{color:#666}'), 'the default canvas');
+        $this->assertSame(['#000000', '#ffffff', ['colour']], $page($maybe.'body{background:#fff}'), 'the default text colour');
+        $this->assertSame(['#666666', '#ffffff', []], $page($maybe.'body{background:#fff}p{color:#666}'), 'explicit colours stay definite');
+        $this->assertSame(['#000000', '#ffffff', []], $page('html:root{color-scheme:light}'.':where(:root:has(.x)){color-scheme:dark}'), 'outweighed');
+        $this->assertSame(['#000000', '#ffffff', []], $page('body:has(.x){color-scheme:dark}'), 'below the root it changes neither default');
+        $this->assertSame(['#000000', '#ffffff', ['colour']], $page('body:has(.x){color-scheme:dark} p{color:initial}'), 'but the initial colour');
+        $this->assertSame(['#000000', '#ffffff', ['backdrop', 'colour']], $page('@supports (-webkit-x: y){:root{color-scheme:dark}}'), 'behind an undecidable condition');
+        $this->assertSame(['#000000', '#ffffff', ['backdrop', 'colour']], $page('html{color-scheme:env(x, dark)}'), 'a function nobody evaluates');
+        $this->assertSame(['#ffffff', '#121212', ['backdrop', 'colour']], $page('html{--s:dark;color-scheme:var(--s)} html:has(.x){--s:light}'), 'an approximate var()');
+        $this->assertSame(['#000000', '#ffffff', ['backdrop', 'colour']], $page('@layer a{html{color-scheme:dark}} @layer b{html{color-scheme:revert-layer}}'));
+    }
+
+    // The root of a fragment is no document root: its color-scheme does not reach the canvas of the page it goes into.
+    public function test_the_color_scheme_of_a_fragment_does_not_change_the_canvas(): void
+    {
+        $document = HtmlDocument::fromHtml('<div style="color-scheme:dark"><p id="t">x</p><p id="i" style="color:initial">x</p></div>');
+        $parser = (new CssParser)->parse($document);
+        $colors = fn (string $id): array => array_map(fn (Color $color): string => $color->toHex(), array_slice($parser->resolveColors($document->elementsById()[$id]), 0, 2));
+
+        $this->assertSame(['foreground' => '#000000', 'background' => '#ffffff'], $colors('t'));
+        $this->assertSame(['foreground' => '#ffffff', 'background' => '#ffffff'], $colors('i'));
+    }
+
     /** @return array{foreground: Color, background: Color, approximate: bool, uncertainty: list<string>} resolveColors() of the first element $xpath selects */
     private function resolved(string $css, string $body, string $xpath): array
     {

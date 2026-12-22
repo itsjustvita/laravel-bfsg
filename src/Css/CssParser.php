@@ -57,11 +57,12 @@ class CssParser
     /**
      * The properties that make a rule whose selector cannot be evaluated a maybe rule (spec C1): the ones that decide the
      * text colour, the backdrop, the text alpha and the size and weight (resolveColors(), fontSizeLowerBoundPx(),
-     * boldness()), and CLIPPING_PROPERTIES for isVisuallyHidden(). Custom properties make one too (R20/R21).
+     * boldness(); color-scheme decides the defaults, see colorScheme()), and CLIPPING_PROPERTIES for isVisuallyHidden().
+     * Custom properties make one too (R20/R21).
      */
     private const MAYBE_PROPERTIES = [
         'color' => true, 'background' => true, 'background-color' => true, 'background-image' => true, 'opacity' => true,
-        'font' => true, 'font-size' => true, 'font-weight' => true,
+        'font' => true, 'font-size' => true, 'font-weight' => true, 'color-scheme' => true,
     ];
 
     /**
@@ -141,13 +142,29 @@ class CssParser
     private const MAX_REDUCED_COMPOUND_BYTES = 4096;
 
     /**
-     * Colour and font properties (spec §6.1), display/visibility for CSS-hidden detection, and background-image, position
-     * and opacity for the backdrop and the text alpha (resolveColors()).
+     * Colour and font properties (spec §6.1), display/visibility for CSS-hidden detection, and background-image, position,
+     * opacity and color-scheme for the backdrop, the text alpha and the default colours (resolveColors()).
      */
     public const INDEXED_PROPERTIES = [
         'color', 'background', 'background-color', 'background-image', 'font', 'font-size', 'font-weight', 'display', 'visibility',
-        'position', 'opacity',
+        'position', 'opacity', 'color-scheme',
     ];
+
+    /**
+     * A `color-scheme` value (CSS Color Adjust 1): a CSS-wide keyword, `normal`, or names separated by whitespace with at
+     * most one `only`, before or after them. A browser drops any other declaration without var(). Linear: the runs are possessive.
+     */
+    private const COLOR_SCHEME = '/^\s*+(?:(?:normal|inherit|initial|unset|revert|revert-layer)|(?:only\s++)?+'.self::SCHEME_NAME.'(?:\s++'.self::SCHEME_NAME.')*+|'
+        .self::SCHEME_NAME.'(?:\s++'.self::SCHEME_NAME.')*+\s++only)\s*+$/iD';
+
+    /** A name in a `color-scheme` list: an identifier other than the keywords. */
+    private const SCHEME_NAME = '(?!(?:only|normal|inherit|initial|unset|revert|revert-layer|default)(?:\s|$))(?!-?(?:\d|\s|$))(?:[\w\x80-\xFF-]|\\\\.)++';
+
+    /** Longest `color-scheme` value that is read; a longer one leaves the scheme uncertain. */
+    private const MAX_COLOR_SCHEME_BYTES = 256;
+
+    /** The canvas of a page whose colour scheme is dark, in rgb (Chromium's); the default text colour on it is white. */
+    private const DARK_CANVAS = [18, 18, 18];
 
     /**
      * The properties that decide whether an element is clipped to nothing (isVisuallyHidden()): `position` (one of
@@ -455,6 +472,12 @@ class CssParser
     /** @var array<string, array{0: Color, 1: list<string>}> node path => foreground() */
     private array $foregroundCache = [];
 
+    /** @var array<string, array{0: bool, 1: bool}> node path => colorScheme(), only for the root and the ancestors of elements with `color: initial` */
+    private array $colorSchemeCache = [];
+
+    /** Whether the page's own scheme is dark (pageIsDark()); null until read. */
+    private ?bool $pageDark = null;
+
     /** @var array<string, array{0: float, 1: list<string>, 2: float}> node path => opacity product, its uncertainty, the element's own opacity */
     private array $opacityCache = [];
 
@@ -614,6 +637,8 @@ class CssParser
         $this->truncated = false;
         $this->backgroundCache = $this->foregroundCache = $this->fontSizeCache = $this->declarationCache = $this->weightCache = [];
         $this->fontSizeBoundCache = $this->fontWeightCache = $this->visibilityCache = $this->opacityCache = $this->coveringMedia = $this->layerCache = [];
+        $this->colorSchemeCache = [];
+        $this->pageDark = null;
         $this->layerCacheBytes = $this->clippedCacheBytes = 0;
         $this->clippedCache = [];
         $this->clippingUniversals = null;
@@ -1508,7 +1533,8 @@ class CssParser
 
     /**
      * Declarations of a block (or style attribute): names lowercased, `!important` detected and stripped,
-     * `;` inside parentheses or quotes (data URIs, url()) does not split, nested blocks are skipped.
+     * `;` inside parentheses or quotes (data URIs, url()) does not split, nested blocks are skipped. An invalid
+     * `color-scheme` is dropped, as in a browser: an earlier or lighter declaration applies.
      *
      * @return array<string, array{value: string, important: bool}>
      */
@@ -1534,6 +1560,10 @@ class CssParser
             }
 
             if ($name === '' || $value === '' || preg_match('/^(?:--[\w-]+|-?[a-z_][a-z0-9_-]*)$/', $name) !== 1) {
+                continue;
+            }
+
+            if ($name === 'color-scheme' && strlen($value) <= self::MAX_COLOR_SCHEME_BYTES && ! str_contains($value, '(') && preg_match(self::COLOR_SCHEME, $value) !== 1) {
                 continue;
             }
 
@@ -1892,13 +1922,15 @@ class CssParser
      *   rendered previous element sibling of one of these elements is positioned absolute or fixed and is an img,
      *   picture, video, canvas or svg, or an image layer: one that contains an img, picture, video or canvas and no
      *   text (coveringSiblingIndex()). Gradients
-     *   are estimated by their first stop; a url() without a colour by the backdrop behind it;
+     *   are estimated by their first stop; a url() without a colour by the backdrop behind it. Also when the canvas shows
+     *   through and the root's colour scheme is uncertain (rootScheme());
      * - `colour`: an unresolvable or approximate var() substitution (substituteFor()), or a colour value Color can only
      *   approximate, in the text colour, the background or the opacity; or an element of that range paints its own
      *   background inside an opacity group (opacity() below 1), whose compositing is not modelled; or a maybe rule could
      *   win the colour, a background property of that range or the opacity of the element or an ancestor (maybeDeclares());
      *   or the cascade layer order is ambiguous (a viewport or undecidable @supports condition or an escaped layer name
-     *   could change it, see rankLayers()), so the winning declarations are unknown;
+     *   could change it, see rankLayers()), so the winning declarations are unknown; or the text has the default colour
+     *   and the colour scheme that decides it is uncertain (colorScheme());
      * - `limit`: the index is truncated (isTruncated()), or a maybe rule may hide the text: by display, visibility or
      *   content-visibility on the element or an ancestor (maybeHidden()), or by clipping it to nothing or keeping it from
      *   being clipped (clippingUncertain()).
@@ -4594,8 +4626,8 @@ class CssParser
     /**
      * The backdrop of the element's text and its uncertainty (see resolveColors()). The element's own paint is the first
      * stop of its first gradient over its own background colour. When that paint is opaque the element supplies the
-     * background used and nothing behind it counts; otherwise it is composited over the parent's backdrop (white at the
-     * root) and the parent's uncertainty carries over. Also returns the element's own background colour (null: none)
+     * background used and nothing behind it counts; otherwise it is composited over the parent's backdrop (at the root
+     * white, or DARK_CANVAS) and the parent's uncertainty carries over. Also returns the element's own background colour (null: none)
      * with its uncertainty and its own image layers, which inherit takes.
      *
      * @return array{0: Color, 1: list<string>, 2: ?Color, 3: list<string>, 4: array{0: bool, 1: ?Color}}
@@ -4607,9 +4639,13 @@ class CssParser
         }
 
         $node = $element->parentNode;
-        [$parent, $parentUncertainty, $parentColor, $parentColorUncertainty, $parentImage] = $node instanceof DOMElement
-            ? $this->background($node, $this->parentKey($key, $node))
-            : [new Color(255, 255, 255), [], null, [], [false, null]];
+
+        if ($node instanceof DOMElement) {
+            [$parent, $parentUncertainty, $parentColor, $parentColorUncertainty, $parentImage] = $this->background($node, $this->parentKey($key, $node));
+        } else {
+            [$dark, $uncertain] = $this->rootScheme($element, $key);
+            [$parent, $parentUncertainty, $parentColor, $parentColorUncertainty, $parentImage] = [$dark ? new Color(...self::DARK_CANVAS) : new Color(255, 255, 255), $uncertain ? ['backdrop'] : [], null, [], [false, null]];
+        }
 
         [$color, $colorUncertainty] = $this->backgroundColor($element, $key, $parentColor, $parentColorUncertainty);
 
@@ -5060,9 +5096,13 @@ class CssParser
     private function cascadedForeground(DOMElement $element, string $key): array
     {
         $node = $element->parentNode;
-        [$parent, $inherited] = $node instanceof DOMElement
-            ? $this->foreground($node, $this->parentKey($key, $node))
-            : [new Color(0, 0, 0), []];
+
+        if ($node instanceof DOMElement) {
+            [$parent, $inherited] = $this->foreground($node, $this->parentKey($key, $node));
+        } else {
+            [$dark, $uncertain] = $this->rootScheme($element, $key);
+            [$parent, $inherited] = [$dark ? new Color(255, 255, 255) : new Color(0, 0, 0), $uncertain ? ['colour'] : []];
+        }
 
         $value = $this->declarations($element, $key)['color']['value'] ?? null;
 
@@ -5080,7 +5120,9 @@ class CssParser
         }
 
         if ($keyword === 'initial') {
-            return [new Color(0, 0, 0), $substitution];
+            [$dark, $uncertain] = $this->colorScheme($element, $key); // the element's own scheme, not the root's
+
+            return [$dark ? new Color(255, 255, 255) : new Color(0, 0, 0), $uncertain ? ['colour'] : $substitution];
         }
 
         $own = $value === null || Color::isUnresolvable($value) ? null : Color::parse($value);
@@ -5090,6 +5132,79 @@ class CssParser
         }
 
         return [$own, $substitution];
+    }
+
+    /**
+     * The colour scheme that decides the canvas and the default text colour: colorScheme() of the document element. The
+     * root of a fragment is no document element, its declarations do not reach the canvas: there only the page's own scheme counts.
+     *
+     * @return array{0: bool, 1: bool}
+     */
+    private function rootScheme(DOMElement $root, string $key): array
+    {
+        return Element::tag($root) === 'html' ? $this->colorScheme($root, $key) : [$this->pageIsDark(), false];
+    }
+
+    /**
+     * Whether the element's used colour scheme is dark, and whether that is uncertain: a maybe rule could win
+     * `color-scheme`, a var() substitution is approximate, or the value is one the parser cannot decide (revert-layer, a
+     * function, longer than MAX_COLOR_SCHEME_BYTES). `color-scheme` inherits. Dark is a list with `dark` and without
+     * `light`: with both, a visitor without a preference sees the light one (PREFERENCE_DEFAULTS). `normal`, also the
+     * initial value, is the page's own scheme (pageIsDark()).
+     *
+     * @return array{0: bool, 1: bool}
+     */
+    private function colorScheme(DOMElement $element, string $key): array
+    {
+        if (isset($this->colorSchemeCache[$key])) {
+            return $this->colorSchemeCache[$key];
+        }
+
+        $node = $element->parentNode;
+        $inherited = $node instanceof DOMElement ? $this->colorScheme($node, $this->parentKey($key, $node)) : [$this->pageIsDark(), false];
+        $declared = $this->declarations($element, $key)['color-scheme']['value'] ?? 'unset';
+        [$value, $approximate] = strlen($declared) > self::MAX_COLOR_SCHEME_BYTES ? [false, true] : $this->substituteIn($element, $key, $declared, 0);
+        $undecidable = $value === false || str_contains((string) $value, '(');
+        // Null, or a list that is invalid only now: invalid at computed-value time, which is `unset`.
+        $value = ! $undecidable && preg_match(self::COLOR_SCHEME, (string) $value) === 1 ? strtolower(trim((string) $value)) : 'unset';
+
+        [$dark, $uncertain] = match ($value) {
+            'unset', 'inherit', 'revert' => $inherited, // no UA stylesheet declares it
+            'revert-layer' => [$inherited[0], true],
+            'normal', 'initial' => [$this->pageIsDark(), false],
+            default => [self::namesDarkOnly($value), false],
+        };
+
+        return $this->colorSchemeCache[$key] = [$dark, $uncertain || $undecidable || $approximate || $this->maybeWins($element, $key, ['color-scheme'])];
+    }
+
+    /**
+     * Whether the page's own scheme is dark, which an element with `color-scheme: normal` uses: that of the first
+     * `<meta name="color-scheme">` with a valid value, anywhere in the document outside <template> and <noscript>.
+     */
+    private function pageIsDark(): bool
+    {
+        if ($this->pageDark !== null) {
+            return $this->pageDark;
+        }
+
+        foreach ($this->document?->query('//meta[@name and @content and not(ancestor::template) and not(ancestor::noscript)]') ?? [] as $meta) {
+            $content = $meta->getAttribute('content');
+
+            if (strtolower($meta->getAttribute('name')) === 'color-scheme' && preg_match(self::COLOR_SCHEME, $content) === 1) {
+                return $this->pageDark = self::namesDarkOnly($content);
+            }
+        }
+
+        return $this->pageDark = false;
+    }
+
+    /** Whether a COLOR_SCHEME value names `dark` and not `light`. */
+    private static function namesDarkOnly(string $value): bool
+    {
+        $names = preg_split('/\s++/', strtolower($value)) ?: [];
+
+        return in_array('dark', $names, true) && ! in_array('light', $names, true);
     }
 
     /**

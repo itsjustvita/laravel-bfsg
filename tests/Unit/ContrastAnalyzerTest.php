@@ -1403,6 +1403,40 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertEquals($without, $this->analyze($this->page($utilities.$fallback, $body)));
     }
 
+    // D3 control: the scheme only changes what has no declared colour.
+    public function test_explicit_colours_on_a_dark_root_are_measured_as_declared(): void
+    {
+        $violations = $this->analyze($this->page('html{color-scheme:dark} body{background:#fff} p{color:#aaa}', '<p>Text</p>'));
+
+        $violation = $this->assertHasViolation($violations, 'contrast.insufficient', severity: Severity::Error);
+        $this->assertSame(['2.32', '#aaaaaa', '#ffffff'], [$violation->params['ratio'], $violation->params['foreground'], $violation->params['background']]);
+        $this->assertSame([], $this->analyze($this->page('@media (prefers-color-scheme: dark){:root{color-scheme:dark}} p{color:#666}', '<p>Text</p>')), '5.74:1 on white');
+    }
+
+    // D3: #666 on the dark canvas rgb(18,18,18) is 3.26:1 (5.74:1 on white, silent before).
+    public function test_low_contrast_on_the_default_dark_canvas_is_a_definite_error(): void
+    {
+        $violations = $this->analyze(str_replace('<html', '<html class="dark"', $this->page('html.dark{color-scheme:dark} p{color:#666}', '<p>Text</p><b>Bold</b>')));
+
+        $violation = $this->assertHasViolation($violations, 'contrast.insufficient', element: 'p', severity: Severity::Error);
+        $this->assertSame(['3.26', '#666666', '#121212'], [$violation->params['ratio'], $violation->params['foreground'], $violation->params['background']]);
+        $this->assertSame([], $violation->tags);
+        $this->assertCount(1, $violations, 'text without a declared colour is white (18.73:1)');
+        $this->assertSame([], $this->analyze($this->page('html{color-scheme:dark} p{color:#aaa}', '<p>Text</p>')), '#aaa is 8.06:1 there (2.32:1 on white)');
+    }
+
+    // D3: the verdicts memoised per style chain see the scheme: the style attribute, a class and an attribute selector.
+    public function test_the_color_scheme_is_part_of_the_style_chain(): void
+    {
+        $css = 'p{color:initial} .d{color-scheme:dark} [data-s=dark]{color-scheme:dark}';
+        $body = '<div><p>a</p></div><div style="color-scheme:dark"><p>b</p></div><div style="color-scheme:light"><p>c</p></div><div class="d"><p>d</p></div><div data-s="light"><p>e</p></div><div data-s="dark"><p>f</p></div>';
+        $violations = $this->analyze($this->page($css, $body));
+
+        $violation = $this->assertHasViolation($violations, 'contrast.insufficient', severity: Severity::Error);
+        $this->assertCount(1, $violations);
+        $this->assertSame(['1.00', '#ffffff', 3], [$violation->params['ratio'], $violation->params['foreground'], $violation->meta['occurrences']], 'b, d and f: white on the white canvas');
+    }
+
     // C1: every fixture (only selectors 3.1.0 supports carry contrast properties there) keeps its recorded 3.1.0 findings.
     // tailwind-v4-app.html carries `:where()` dark variants 3.1.0 does not support (FixtureExpectationsTest covers it).
     public function test_supported_selector_pages_are_unchanged(): void
