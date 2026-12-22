@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-22
+
+A minor release about contrast on real Laravel pages: class-based dark mode (Tailwind 4, Flux, Filament) is measured as the browser paints it instead of being reported as uncertain, and large stylesheets such as Filament's are read. On twelve pages of the Livewire starter kit and Filament, light and dark, compared with Chromium, 3.2.0 reported 6 wrong contrast warnings and 26 notices, 3.3.0 none and 9; the real findings are the same. Nothing is removed or renamed in the PHP API, config keys, env vars, command options, MCP tool names, violation keys or the JSON report shape. Findings and scores change where listed below, see [UPGRADE.md](UPGRADE.md).
+
+### Added
+- Contrast: `:is()`, `:where()` and `:not()` with a list of selectors are evaluated, with descendant and child combinators and nested lists in them (`.dark\:text-white:where(.dark, .dark *)`, `.prose :where(a):not(:where(.not-prose, .not-prose *))`). A failing dark-mode colour is now an error with the measured ratio, a passing one is silent. Selectors with `:has()`, `:nth-child()`, `+` or `~` stay uncertain, and so do lists beyond the parser's bounds (16 arguments per list, 64 per selector, 4 levels).
+- Contrast: the `color-scheme` of the page, from CSS, the `style` attribute of `<html>` or `<meta name="color-scheme">`, decides the default background and text colour. A dark-only page starts with white text on Chromium's dark canvas (`#121212`), not black on white. `light dark` counts as light, the default preference.
+- Contrast: custom properties registered with `@property` use their initial value and do not inherit when registered so. Gradients and colours of Tailwind 4 resolve.
+- `bfsg:check` and the MCP tools name the cause when a page of this application answers with a server error: `Fetching http://localhost/users failed with HTTP 500. Cause: ErrorException: Undefined variable $x (view resources/views/users.blade.php)`. The message and the place are shown only with `app.debug` on; without it the exception class alone. The SQL and bindings of a failed query are left out, and credentials in URLs are removed.
+
+### Changed
+- `bfsg.fetch.max_stylesheet_bytes` defaults to 1048576 (1 MiB, was 512 KB). An application with a published config keeps its value.
+- Contrast: up to 8000 colour rules are read before the result counts as truncated (was 2000).
+- Forms: a `<label>` names only its labeled control, as in the browser: the element its `for` points at, or without `for` the first control inside it. A second field in the same label, and a field inside a label whose `for` points elsewhere or nowhere, is now reported as `forms.control_missing_label`. Of several controls with the same id only the first one is named by `<label for>`.
+- An exception that leaves a page while it is streamed is shown with its class only when `app.debug` is off; before, the full message was printed.
+
+### Fixed
+- Contrast: an escaped quote in a class name (Flux and Tailwind arbitrary variants such as `[&>[data-slot="content"]]`) no longer hides the rest of the stylesheet. In the Livewire starter kit almost a third of the CSS was lost.
+- Contrast: specificity follows the specification: `:where()` counts nothing, `:is()`, `:not()` and `:has()` count their heaviest argument, `:nth-child(… of S)` counts S.
+- Contrast: `var()` no longer glues the substituted value to its neighbours (`var(--from)var(--position)` became `#0000%`).
+- Contrast: nested CSS resolves `&` after the start of a selector to the whole parent (`.card .title { .dark & { … } }`), and `&` below a list of selectors has the specificity of the heaviest one.
+- Selectors: the values of attributes that HTML compares case-insensitively (`type`, `dir`, `lang` and others) match whatever their case; escapes in quoted attribute values are decoded.
+- Contrast: a label is exempt as "disabled" only by its labeled control, not by another disabled field or by the content of a `<template>` inside it.
+- Focus: `focus.outline_removed` understands `:is()` and `:where()`: an outline removed for elements the page does not have is not reported, a visible indicator set with `:where(a, button):focus-visible` counts, and class names with capital letters are matched.
+- Credentials in URLs inside error messages are removed on the command line as well, and before a message is shortened.
+- Hostile pages: thousands of fields in one label (3,000: 12 s before), `:first-child` on long lists of siblings, descendant selectors on deeply nested documents, and very long selectors and comments are analysed in linear time.
+
 ## [3.2.0] - 2026-12-20
 
 A minor release: pages built with Alpine, Vue, Livewire and Flux no longer collect false "missing name" errors in server HTML, PHP 8.6 is supported with Laravel 13, and a set of smaller false positives, wrong results and slow paths on hostile pages is fixed. Nothing is removed or renamed in the PHP API, config keys, env vars, command options, MCP tool names, violation keys or the JSON report shape. Findings and scores change only where listed below; scores on Alpine, Vue, Livewire and Flux pages can rise. See [UPGRADE.md](UPGRADE.md).

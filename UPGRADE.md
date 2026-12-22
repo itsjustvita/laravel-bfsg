@@ -1,5 +1,22 @@
 # Upgrading
 
+## From 3.2.0 to 3.3.0
+
+3.3.0 has no breaking changes to the PHP API, config keys, env vars, command options, MCP tool names, violation keys or the JSON report shape. Requirements are unchanged.
+
+1. `composer require itsjustvita/laravel-bfsg:^3.3.0`. No migration is needed.
+2. If you published the config, raise `fetch.max_stylesheet_bytes` in `config/bfsg.php` to `1048576`. Your file keeps the old 512 KB otherwise, and a larger stylesheet (Filament's has about 700 KB) stays unread.
+3. Re-run your accessibility checks. A CI gate on the score or on the number of findings can move in either direction.
+
+What could matter:
+
+- **Contrast in dark mode is definite now.** Pages with class-based dark mode (Tailwind 4, Flux, Filament) used to get warnings tagged `approximate` and `contrast.unverifiable` notices. Most of them disappear. Where the dark colours really are too weak, `contrast.insufficient` is now an error with the measured ratio, as on a light page.
+- **More of your CSS is read.** Stylesheets with escaped quotes in class names (Flux), larger than 512 KB, or with more than 2,000 colour rules were read in part or not at all. Contrast findings that this hid can appear.
+- **A second field in one label is reported.** `<label>Date <input name="day"><input name="month"></label>` names only the first field. Give each field its own label or an `aria-label`. The same applies to a field inside a label whose `for` points at another id, and to the second of two fields with the same id: `forms.control_missing_label` is an error.
+- **Pages with `color-scheme: dark`.** Text without a colour of its own counts as white on `#121212`, Chromium's dark canvas. `light dark` is measured as light.
+- **HTTP 500 messages are longer.** `bfsg:check` and the MCP tools append `Cause: …` for pages of this application. A script that compares the whole line needs to match its beginning. With `app.debug` on the text holds the exception message and place, as Laravel's own error page does; keep it off where the output is public.
+- **`FetchFailed`** has a new property `$cause` (null for everything else).
+
 ## From 3.1.2 to 3.2.0
 
 3.2.0 has no breaking changes to config keys, env vars, MCP tool names, violation keys or the JSON report shape. Requirements: PHP 8.2 to 8.6 (PHP 8.6 needs Laravel 13; Laravel 12 supports PHP up to 8.5), Laravel 12 or 13.
