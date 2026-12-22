@@ -561,7 +561,7 @@ or in `.mcp.json` in the project root:
 | `get_report` | `report_id` | one stored report with its findings |
 | `generate_report` | `url`, `format` (`json`, `markdown`, `html`, `pdf`), `locale`, `save` | the summary and the rendered report (a file path for `pdf`) |
 
-A tool never ends the server. A failure comes back as a tool error (`isError`): a page that cannot be fetched with the fetch error, anything unexpected as `Analysis failed: <message>`, which is also passed to the application's exception handler (the log). Error texts are valid UTF-8 without control characters; credentials in URLs are removed and long texts shortened. The `html` of `analyze_html` is limited to 5 MiB, like a fetched page.
+A tool never ends the server. A failure comes back as a tool error (`isError`): a page that cannot be fetched with the fetch error, anything unexpected as `Analysis failed: <message>`, which is also passed to the application's exception handler (the log). Error texts are valid UTF-8 without control characters; credentials in URLs are removed, a database error shows only its SQLSTATE and driver code, and long texts are shortened. The `html` of `analyze_html` is limited to 5 MiB, like a fetched page.
 
 **Network access.** `analyze_url` and `generate_report` fetch what the assistant asks for, so they are restricted:
 
@@ -638,7 +638,7 @@ All settings live in `config/bfsg.php` (`php artisan vendor:publish --tag=bfsg-c
 | `error_handling` | Error identification in forms | 3.3.1 |
 | `status_messages` | Live regions for status messages | 4.1.3 |
 
-Severity policy: **error** is a definite AA failure detectable in the markup, **warning** a likely failure that needs a manual check (and contrast results that are approximate), **notice** a best practice, an AAA criterion or something that cannot be verified statically. Every finding points at one element, or at the document.
+Severity policy: **error** is a definite AA failure detectable in the markup, **warning** a likely failure that needs a manual check (and results that are approximate), **notice** a best practice, an AAA criterion or something that cannot be verified statically. Every finding points at one element, or at the document.
 
 ## Alpine, Vue, Livewire and Flux
 
@@ -667,7 +667,8 @@ Known gaps in server HTML:
   - **Unknown colour** (a background image or gradient, an image or video positioned behind the text, a colour function or custom property that cannot be resolved): a failing estimate is a warning tagged `approximate`; a passing one is the notice `contrast.unverifiable`, which asks you to check that text with a browser-based tool.
   - **Unknown font size** (no guaranteed lower bound, as with `font-size: 5vw`, or 18.66px to 24px with an unknown weight): below 3:1 is an error, below 4.5:1 a warning tagged `approximate`, and 4.5:1 or more a pass.
   - **Cascade layers and `@supports`**: `@layer` order is honoured; when it cannot be determined (a layer declared only under a media or `@supports` condition) the colour counts as unknown. An `@supports` condition is evaluated; one that cannot be decided makes the result uncertain.
-  - **`color-scheme` and `@property`**: a page that is dark only (`color-scheme: dark` on the root or in the meta element) starts with white text on `#121212`; other browsers use slightly different dark defaults. Links, buttons, form fields and `<mark>` without colours from the page's CSS are estimated there with Chromium's own colours; on a light page they are measured with the colours around them. Registered custom properties use their initial value; declared values are not checked against the registered syntax.
+  - **The browser's own colours**: links, buttons, form fields, `<mark>`, dialogs and popovers without colours from the page's CSS are measured with Chromium's defaults; in a dark colour scheme they are estimates.
+  - **`color-scheme` and `@property`**: a page that is dark only (`color-scheme: dark` on the root or in the meta element) starts with white text on `#121212`; other browsers use slightly different dark defaults. Registered custom properties use their initial value; declared values are not checked against the registered syntax.
   - **Rules the parser cannot evaluate** (selectors beyond the supported subset): a rule that could change the colour or hide the text makes the result a notice or an approximate warning; a rule that provably cannot match the page (a class or attribute the page does not have) is ignored.
   - **Missing stylesheets**: when the page links a stylesheet the analysis did not read (the middleware and `Bfsg::analyze()` only see the HTML; `bfsg:check` skips cross-origin and unloaded sheets), the notice `contrast.stylesheets_missing` is reported once and failures are warnings tagged `approximate`. `bfsg:check <url>` inlines same-origin stylesheets. Stylesheets of web-font services (`bfsg.fetch.font_stylesheet_hosts`: Google Fonts, Bunny Fonts, Adobe Fonts, cdnfonts) hold only `@font-face` rules and do not count. In the middleware the notice alone gives no log line and no `X-BFSG-Violations` header.
   - **Truncated style index** (more than 8,000 colour rules, or a page that takes longer than the time budget): a failing estimate is a warning tagged `approximate`; a passing one is silent.
