@@ -25,8 +25,8 @@ class ContrastAnalyzer extends BaseAnalyzer
     /** Text without a visible character: only format characters (zero-width space and joiners, soft hyphen) and separators. */
     private const INVISIBLE_TEXT = '/^[\p{Cf}\p{Z}\s]+$/u';
 
-    /** Attributes always in the style chain: the cascade reads `class` and `style`, Element::isNotRendered() `hidden`. */
-    private const CHAIN_ATTRIBUTES = ['class', 'style', 'hidden'];
+    /** Attributes always in the style chain: the cascade reads `class` and `style`, Element::isNotRendered() `hidden`, the browser's own colours hang on `popover`. */
+    private const CHAIN_ATTRIBUTES = ['class', 'style', 'hidden', 'popover'];
 
     /** [normal, large] thresholds per level. */
     private const THRESHOLDS = ['AA' => [4.5, 3.0], 'AAA' => [7.0, 4.5]];
@@ -272,8 +272,9 @@ class ContrastAnalyzer extends BaseAnalyzer
     /**
      * The style chain key (R40): a 16-byte hash over every level from the root to the element of its tag, its attributes
      * that matter sorted by name, whether it is its parent's first and last element child, whether a previous sibling
-     * may cover its backdrop (CssParser::coveringChildIndex()) and whether it is focusable (Element::isFocusable(): a
-     * focusable element ends a visually hidden clip, CssParser::isVisuallyHidden()). The attributes that matter are
+     * may cover its backdrop (CssParser::coveringChildIndex()), whether it is focusable (Element::isFocusable(): a
+     * focusable element ends a visually hidden clip, CssParser::isVisuallyHidden()) and whether it is a link (a browser
+     * colours one itself, CssParser::ownColours()). The attributes that matter are
      * CHAIN_ATTRIBUTES and those a selector sees (CssParser::selectorAttributes(): `id` when a selector has an id
      * selector, others by value or only by presence; all of them when a name could not be read). Nothing else can change
      * the cascade or the exemption, so text with the same key has the same colours, size and verdict, and a unique href
@@ -312,7 +313,7 @@ class ContrastAnalyzer extends BaseAnalyzer
             ksort($attributes, SORT_STRING);
             // Focusability decides isVisuallyHidden() (a skip link shows on focus, R7) and may hang on attributes no selector reads.
             $focusable = ($node->hasAttribute('tabindex') || Element::isNativelyInteractive($node)) && Element::isFocusable($node);
-            $level = [$node->nodeName, $attributes, $node->previousElementSibling === null, $node->nextElementSibling === null, $this->isCovered($parser, $node), $focusable];
+            $level = [$node->nodeName, $attributes, $node->previousElementSibling === null, $node->nextElementSibling === null, $this->isCovered($parser, $node), $focusable, $node->nodeName === 'a' && Element::declares($node, 'href')];
             $this->depths[spl_object_id($node)] = count($this->chain);
             $this->chain[] = [$node, hash('xxh128', ($this->chain === [] ? '' : $this->chain[array_key_last($this->chain)][1]).serialize($level), true), false, null];
         }

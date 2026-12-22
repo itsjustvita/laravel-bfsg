@@ -107,6 +107,15 @@ class CssParserTest extends TestCase
         $this->assertSame($expected, $this->parsed(':root{'.$css.'}', '<p>x</p>')[0]->resolveVariables($value), 'the root map');
     }
 
+    // Finding 5 of the review: two tokens kept apart must not become another valid colour.
+    public function test_separated_tokens_are_no_alpha_channel(): void
+    {
+        [$color, $background, $approximate] = $this->colors('p{--n:12;background:#fff;color:rgb(var(--n)-5 0 0)}', '<p id="t">x</p>');
+
+        $this->assertSame(['#ffffff', true], [$background, $approximate], "the browser drops $color");
+        $this->assertSame(['#0c0c0c', false], array_values(array_diff_key($this->colors('p{--n:12;color:rgba(var(--n),var(--n),var(--n),1)}', '<p id="t">x</p>'), [1 => 0])));
+    }
+
     public function test_unwraps_layer_supports_and_container_blocks(): void
     {
         $css = '@layer base, utilities; @layer base { a { color: red } } '
@@ -1593,6 +1602,16 @@ class CssParserTest extends TestCase
             'meta with a comma' => ['<html><head>'.$meta('dark, light')."</head>$p", ...$light],
             'meta in a template' => ['<html><head><template>'.$meta('dark')."</template></head>$p", ...$light],
             'meta in a noscript' => ['<html><head><noscript>'.$meta('dark')."</noscript></head>$p", ...$light],
+            'meta written as text' => ['<html><head><title>'.$meta('dark').'</title></head><body><p id="t">x</p><textarea>'.$meta('dark').'</textarea><iframe>'.$meta('dark').'</iframe><xmp>'.$meta('dark').'</xmp></body></html>', ...$light],
+            'meta in another element' => ['<html><body><p id="t">x</p><dialog>'.$meta('dark').'</dialog></body></html>', ...$dark],
+            'color: inherit on the root is not the default colour of the scheme' => [$rule('html{color-scheme:dark;color:inherit}'), '#000000', '#121212'],
+            'color: unset on the root' => [$rule('html{color-scheme:dark;color:unset}'), '#000000', '#121212'],
+            'color: currentcolor on the root' => [$rule('html{color-scheme:dark;color:currentColor}'), '#000000', '#121212'],
+            'color: inherit on every element' => [$rule('html{color-scheme:dark} *{color:inherit}'), '#000000', '#121212'],
+            'color: inherit on the root, meta' => [$rule('html{color:inherit}', body: $meta('dark').'<p id="t">x</p>'), '#000000', '#121212'],
+            'color: inherit on the root, a light scheme' => [$rule('html{color-scheme:light;color:inherit}', body: $meta('dark').'<p id="t">x</p>'), ...$light],
+            'color: initial on the root' => [$rule('html{color-scheme:dark;color:initial}'), ...$dark],
+            'color: inherit below the root' => [$rule('html{color-scheme:dark} body{color:inherit}'), ...$dark],
             'meta, nested normal' => [$rule('html{color-scheme:light} div{color-scheme:normal} p{color:initial}', body: $meta('dark').'<div><p id="t">x</p></div>'), '#ffffff', '#ffffff'],
         ];
     }
@@ -1620,6 +1639,92 @@ class CssParserTest extends TestCase
         $this->assertSame(['#000000', '#ffffff', ['backdrop', 'colour']], $page('html{color-scheme:env(x, dark)}'), 'a function nobody evaluates');
         $this->assertSame(['#ffffff', '#121212', ['backdrop', 'colour']], $page('html{--s:dark;color-scheme:var(--s)} html:has(.x){--s:light}'), 'an approximate var()');
         $this->assertSame(['#000000', '#ffffff', ['backdrop', 'colour']], $page('@layer a{html{color-scheme:dark}} @layer b{html{color-scheme:revert-layer}}'));
+    }
+
+    // `all` on the root also resets the scheme and the colour, by its place in the cascade. A light page stays light with it.
+    public function test_all_on_the_root_makes_a_dark_scheme_uncertain(): void
+    {
+        $page = fn (string $css, string $head = '', string $attributes = ''): array => $this->pageColors("<html$attributes><head>$head<style>$css</style></head><body><i class=\"x\"></i><p id=\"t\">x</p></body></html>");
+        $dark = '<meta name="color-scheme" content="dark">';
+        $uncertain = ['backdrop', 'colour'];
+
+        $this->assertSame($uncertain, $page('html{color-scheme:dark} html{all:unset}')[2]);
+        $this->assertSame($uncertain, $page('html{all:unset} html{color-scheme:dark}')[2], 'the text is black on the dark canvas');
+        $this->assertSame($uncertain, $page('html{color-scheme:dark;--x:1;all:initial}')[2]);
+        $this->assertSame($uncertain, $page('html{color-scheme:dark} *{all:revert}')[2]);
+        $this->assertSame($uncertain, $page('html{color-scheme:dark}', attributes: ' style="all:unset"')[2]);
+        $this->assertSame($uncertain, $page('html{color-scheme:dark} html:has(.x){all:unset}')[2]);
+        $this->assertSame($uncertain, $page('html{color-scheme:light} html{all:unset}', $dark)[2], 'back to the scheme of the page');
+        $this->assertSame(['#ffffff', '#121212', []], $page('html{color-scheme:dark} i{all:unset}'), 'another element');
+
+        foreach (['html{all:unset}', 'html{color-scheme:light} html{all:unset}', '*{all:unset}', 'html{color-scheme:light dark} *{all:initial}'] as $light) {
+            $this->assertSame(['#000000', '#ffffff', []], $page($light), $light);
+        }
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: string, 3?: bool}> an element a browser colours itself, its text colour and background in Chromium 161 on a dark page, whether the browser paints that background */
+    public static function ownColours(): array
+    {
+        return [
+            'link' => ['<a href="#" id="t">x</a>', '#9e9eff', '#121212', false],
+            'bound link' => ['<a :href="url" id="t">x</a>', '#9e9eff', '#121212', false],
+            'inside a link' => ['<a href="#"><b id="t">x</b></a>', '#9e9eff', '#121212', false],
+            'button' => ['<button id="t">x</button>', '#ffffff', '#6b6b6b'],
+            'inside a button' => ['<button><b id="t">x</b></button>', '#ffffff', '#6b6b6b'],
+            'select' => ['<select><option id="t">x</option></select>', '#ffffff', '#6b6b6b'],
+            'textarea' => ['<textarea id="t">x</textarea>', '#ffffff', '#3b3b3b'],
+            'input' => ['<input id="t">', '#ffffff', '#3b3b3b'],
+            'dialog' => ['<dialog open id="t">x</dialog>', '#ffffff', '#121212'],
+            'popover' => ['<div popover id="t">x</div>', '#ffffff', '#121212'],
+            'button as a popover' => ['<button popover="manual" id="t">x</button>', '#ffffff', '#121212'],
+            'mark' => ['<mark id="t">x</mark>', '#000000', '#ffff00'],
+        ];
+    }
+
+    // Finding 1 of the review: these elements do not take the text colour of a dark page. The browser's own colour is only an estimate.
+    #[DataProvider('ownColours')]
+    public function test_elements_with_their_own_colours_are_uncertain_on_a_dark_page(string $element, string $foreground, string $background, bool $painted = true): void
+    {
+        $page = fn (string $css, string $attributes = ' style="color-scheme:dark"'): array => $this->pageColors("<html$attributes><head><style>$css</style></head><body><i class=\"x\"></i><div>$element</div></body></html>");
+        $own = 'a,button,select,textarea,input,dialog,[popover],mark';
+
+        $this->assertSame([$foreground, $background, ['colour']], $page(''));
+        $this->assertSame([$foreground, $background, ['colour']], $page('div:not([popover]){color:#f00}'), 'the text colour of the parent does not count');
+        $this->assertSame(['#eeeeee', '#222222', []], $page($own.'{color:#eee;background:#222}'), 'the author sets both');
+        $this->assertSame(['#ffffff', '#121212', []], $page($own.'{color:inherit;background:none}'), 'a reset');
+        $this->assertSame(['#ffffff', '#121212', []], $page($own.'{color:inherit;background-color:transparent}'));
+        $this->assertSame('#222222', $page($own.'{background:#222}')[1]);
+        $this->assertSame(['colour'], $page($own.'{background:#222}')[2], 'the text colour is still the browser\'s');
+        $this->assertSame(['#eeeeee', $background, $painted ? ['colour'] : []], $page($own.'{color:#eee;background-image:none}'), 'the background is still the browser\'s');
+        $this->assertSame([$foreground, $painted ? $background : '#ffffff', ['colour']], $page('body{color-scheme:dark}', ''), 'a dark part of a light page');
+    }
+
+    // Control: a light page is measured as before, with the colours of the parent.
+    public function test_elements_with_their_own_colours_are_unchanged_on_a_light_page(): void
+    {
+        foreach (self::ownColours() as [$element]) {
+            foreach (['', 'html{color-scheme:light}', 'html{color-scheme:light dark}', '@media (prefers-color-scheme:dark){html{color-scheme:dark}}'] as $css) {
+                $page = fn (string $css): array => $this->pageColors("<html><head><style>$css</style></head><body><div>$element</div></body></html>");
+
+                $this->assertSame(['#000000', '#ffffff', []], $page($css), "$element $css");
+                $this->assertSame(['#333333', '#eeeeee', []], $page($css.' body{color:#333;background:#eee}'), "$element $css");
+            }
+        }
+    }
+
+    public function test_only_elements_a_browser_colours_have_their_own_colours(): void
+    {
+        $page = fn (string $body, string $css = ''): array => $this->pageColors("<html style=\"color-scheme:dark\"><head><style>$css</style></head><body><i class=\"x\"></i>$body</body></html>");
+
+        foreach (['<a id="t">x</a>', '<a name="n" tabindex="0" id="t">x</a>', '<label id="t">x</label>', '<fieldset><legend id="t">x</legend></fieldset>', '<summary id="t">x</summary>', '<area href="#" id="t">'] as $body) {
+            $this->assertSame(['#ffffff', '#121212', []], $page($body), $body);
+        }
+
+        $this->assertSame(['#000000', '#efefef', ['colour']], $page('<button id="t">x</button>', 'body{color-scheme:light}'), 'a light part of a dark page');
+        $this->assertSame(['#0000ee', '#121212', ['colour']], $page('<a href="#" id="t">x</a>', 'body{color-scheme:light}'));
+        $this->assertSame(['colour'], $page('<button id="t">x</button>', 'button{color:#eee;background:revert}')[2], 'back to the colours of the browser');
+        $this->assertSame(['colour'], $page('<button id="t">x</button>', 'button{color:#eee;background-color:revert-layer}')[2]);
+        $this->assertContains('colour', $page('<button id="t">x</button>', 'body{background:#fff;color:#111} html:has(.x){color-scheme:light}')[2], 'the scheme is uncertain');
     }
 
     // The root of a fragment is no document root: its color-scheme does not reach the canvas of the page it goes into.
@@ -2732,6 +2837,30 @@ class CssParserTest extends TestCase
             'in an undecidable @supports, registered again after it' => ['@supports (hyphens:auto){'.self::property(initial: '#222222').'}'.$no.$fallback, '#111111'],
             'in an undecidable @supports, invalid' => ['@supports (hyphens:auto){'.self::property(null).'}'.$fallback, '#00ff00'],
             'in a layer' => ['@layer x{'.$no.'}'.$fallback, '#111111'],
+            'twice in a layer' => ['@layer x{'.self::property(initial: '#222222').'} @layer x{'.$no.'}'.$fallback, '#111111'],
+            'the same in two layers' => ['@layer a,b;@layer b{'.$no.'}@layer a{'.$no.'}'.$fallback, '#111111'],
+            'different in two layers: the estimate is the last one' => ['@layer a,b;@layer b{'.$no.'}@layer a{'.self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
+            'different in a layer and outside' => [$no.'@layer a{'.self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
+            'the same in two layers, then changed in one' => ['@layer a,b;@layer a{'.$no.'}@layer b{'.$no.self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
+            'different in two layers, then repeated' => ['@layer a,b;@layer b{'.$no.'}@layer a{'.self::property(initial: '#eeeeee').self::property(initial: '#eeeeee').'}'.$use, '#eeeeee', true],
+            'behind an undecidable @supports, then in another layer' => ['@layer a{@supports (hyphens:auto){'.self::property(initial: '#eeeeee').'}}'.$no.$use, '#111111', true],
+            'a CSS-wide keyword in the syntax' => [self::property(syntax: '"<color> | inherit"').$red.$use, '#ff0000'],
+            'initial in the syntax' => [self::property(syntax: '"<color> | Initial"').$red.$use, '#ff0000'],
+            'default in the syntax' => [self::property(syntax: '"<color> | default"').$red.$use, '#ff0000'],
+            'another keyword in the syntax' => [self::property(syntax: '"<color> | defaults | initially"').$red.$use, '#111111'],
+            'a transform list with a multiplier' => [self::property(syntax: '"<color> | <transform-list>+"').$red.$use, '#ff0000'],
+            'a transform list' => [self::property(syntax: '"<color> | <transform-list>"').$red.$use, '#111111'],
+            'a block before a descriptor' => ['@property --c{syntax:"<color>";inherits:false;{}initial-value:#111111}'.$red.$use, '#ff0000', true],
+            'a rule in the block' => ['@property --c{syntax:"<color>";inherits:false;a{x:y;z:w}initial-value:#111111}'.$red.$use, '#ff0000', true],
+            'a keyword from a fallback: initial' => [$no.$red.'p{--c:var(--x,initial);color:var(--c)}', '#111111'],
+            'a keyword from a fallback: inherit' => [$no.$red.'p{--c:var(--x, INHERIT );color:var(--c)}', '#ff0000'],
+            'a keyword from a fallback: unset' => [$no.$red.'p{--c:var(--x,unset);color:var(--c)}', '#111111'],
+            'a keyword from a fallback: unset, inherits true' => [$yes.$red.'p{--c:var(--x,unset);color:var(--c)}', '#ff0000'],
+            'a keyword from a fallback: revert' => [$no.$red.'p{--c:var(--x,revert);color:var(--c)}', '#111111'],
+            'a keyword from a fallback on the root' => [$yes.':root{--c:var(--x,inherit)}'.$use, '#111111'],
+            'a keyword from a fallback, not registered: initial' => [$red.'p{--c:var(--x,initial);color:var(--c,#0f0)}', '#00ff00'],
+            'a keyword from a fallback, not registered: unset' => [$red.'p{--c:var(--x,unset);color:var(--c,#0f0)}', '#ff0000'],
+            'a keyword from a fallback, not registered, on :host' => [':host{--c:var(--x,unset)}'.$fallback, '#00ff00'],
             'in a style rule' => ['div{'.$no.'}'.$fallback, '#00ff00'],
             'in a group in a style rule' => ['div{@media all{'.$no.'}}'.$fallback, '#00ff00'],
         ];
@@ -2779,6 +2908,35 @@ class CssParserTest extends TestCase
         $this->assertSame(['#0000ff', '#ffffff', false], $this->colors(self::property().'p{--c:#00f;color:var(--c)}'.$fallback('initial'), $use), 'outweighed');
         $this->assertSame(['#0000ff', '#ffffff', true], $this->colors(self::property().'@layer properties{p{--c:#00f}}p{color:var(--c)}'.$fallback('initial').'@layer properties{@supports (-webkit-x:y){p{--c:initial}}}', $use));
         $this->assertSame(['#000000', '#ffffff', true], $this->colors('p{color:var(--c)}'.$fallback('initial'), $use), 'unregistered: as before');
+    }
+
+    /** @return array<string, array{0: string, 1: string}> a CSS-wide keyword for a custom property on every element, and the colour of the paragraph with the fallback #0f0 in Chromium 161 */
+    public static function universalKeywords(): array
+    {
+        $rows = [];
+
+        foreach (['inherit', 'unset', 'revert'] as $keyword) {
+            $rows += [
+                "$keyword, important, outweighs the root" => [":root{--c:#f00} *{--c:$keyword!important}", '#00ff00'],
+                "$keyword, important, with a colour" => [":root{--c:#f00} *{background:#fff;--c:$keyword!important}", '#00ff00'],
+                "$keyword, important, outweighs the parent" => ["div{--c:#f00} *{--c:$keyword!important}", '#00ff00'],
+                "$keyword, important, outweighs a style attribute" => ["*{--c:$keyword!important}", '#00ff00', 'div style="--c:#f00"'],
+                "$keyword, important on both" => ["div{--c:#f00!important} *{--c:$keyword!important}", '#ff0000'],
+                "$keyword outweighs a layer" => ["@layer b{:root{--c:#f00}} *{--c:$keyword}", '#00ff00'],
+                "$keyword does not outweigh the root" => [":root{--c:#f00} *{--c:$keyword}", '#ff0000'],
+                "$keyword does not outweigh a style attribute" => ["*{--c:$keyword}", '#ff0000', 'div style="--c:#f00"'],
+            ];
+        }
+
+        return $rows;
+    }
+
+    #[DataProvider('universalKeywords')]
+    public function test_a_universal_keyword_counts_where_it_wins(string $css, string $expected, string $parent = 'div'): void
+    {
+        $page = "<html><head><style>$css p{color:var(--c,#0f0)}</style></head><body><$parent><p id=\"t\">x</p></div></body></html>";
+
+        $this->assertSame([$expected, []], array_values(array_diff_key($this->pageColors($page), [1 => 0])));
     }
 
     public function test_registrations_belong_to_the_parsed_document(): void

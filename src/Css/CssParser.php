@@ -187,6 +187,21 @@ class CssParser
     private const DARK_CANVAS = [18, 18, 18];
 
     /**
+     * The text colour and background Chromium's stylesheet gives the elements it colours itself (ownColours(); null: none),
+     * for a light and a dark scheme. Other browsers differ: they are estimates.
+     */
+    private const OWN_COLOURS = [
+        'link' => ['light' => ['#0000ee', null], 'dark' => ['#9e9eff', null]],
+        'button' => ['light' => ['#000000', '#efefef'], 'dark' => ['#ffffff', '#6b6b6b']],
+        'field' => ['light' => ['#000000', '#ffffff'], 'dark' => ['#ffffff', '#3b3b3b']],
+        'canvas' => ['light' => ['#000000', '#ffffff'], 'dark' => ['#ffffff', '#121212']],
+        'mark' => ['light' => ['#000000', '#ffff00'], 'dark' => ['#000000', '#ffff00']],
+    ];
+
+    /** Elements whose content a browser reads as text or does not add to the document: a <meta> in them is none. */
+    private const INERT_CONTENT = ['template', 'noscript', 'textarea', 'title', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext'];
+
+    /**
      * The properties that decide whether an element is clipped to nothing (isVisuallyHidden()): `position` (one of
      * INDEXED_PROPERTIES), the clips, the box size and padding, and `all`. A rule that carries these but none of
      * INDEXED_PROPERTIES and no custom property is indexed against MAX_CLIPPING_RULES, so it never pushes a colour rule
@@ -635,16 +650,22 @@ class CssParser
 
     /**
      * The `syntax` of an @property rule: a string with `*` (group 2) or a list of data types and keywords, as CSS
-     * Properties and Values 1 defines them.
+     * Properties and Values 1 defines them. A keyword is no CSS-wide one, and a <transform-list> is not repeated.
      */
     private const PROPERTY_SYNTAX = '/^(["\'])\s*+(?:(\*)|'.self::SYNTAX_COMPONENT.'(?:\s*+\|\s*+'.self::SYNTAX_COMPONENT.')*+)\s*+\1$/D';
 
-    private const SYNTAX_COMPONENT = '(?:<(?:length|number|percentage|length-percentage|string|color|image|url|integer|angle|time|resolution|transform-function|custom-ident|transform-list)>[+#]?+|-?[a-zA-Z_][\w-]*+)';
+    private const SYNTAX_COMPONENT = '(?:<(?:length|number|percentage|length-percentage|string|color|image|url|integer|angle|time|resolution|transform-function|custom-ident)>[+#]?+|<transform-list>|(?!(?i:initial|inherit|unset|revert|revert-layer|default)(?![\w-]))-?[a-zA-Z_][\w-]*+)';
 
     /** @var array<string, array{0: bool, 1: ?string, 2: bool}> custom property name => whether it inherits, its initial value (null: none) and whether its syntax is another than `*`, by its @property rule (registerProperty()) */
     private array $registeredProperties = [];
 
-    /** @var array<string, true> custom properties whose registration depends on an @supports condition the parser cannot decide: what they come to is approximate */
+    /** @var array<string, int|false> name => the cascade layer whose @property rule registeredProperties holds (false: several with the same) */
+    private array $registrationLayers = [];
+
+    /**
+     * @var array<string, int|false> custom properties whose registration the parser cannot decide, so what they come to is
+     *                               approximate => the layer of the undecided rule (false: no later rule settles it)
+     */
     private array $undecidedRegistrations = [];
 
     /** Selectors whose custom properties are resolved globally (Tailwind v4 and most design systems declare them here). */
@@ -684,7 +705,7 @@ class CssParser
         $this->declaredNames = $this->rootContext = null;
         $this->declarers = $this->universalDeclarers = $this->universalMaybe = $this->universalNames = $this->nameIds = [];
         $this->elementIds = $this->elements = $this->ownerOf = $this->customPropertyCache = $this->approximateProperties = [];
-        $this->inlineCustomProperties = $this->computingProperties = $this->registeredProperties = $this->undecidedRegistrations = [];
+        $this->inlineCustomProperties = $this->computingProperties = $this->registeredProperties = $this->registrationLayers = $this->undecidedRegistrations = [];
         $this->cachedBytes = 0;
 
         $media = $document->styleSheetMedia();
@@ -1277,9 +1298,9 @@ class CssParser
      */
     public function parseStylesheet(string $css, int $orderOffset = 0, ?string $condition = null): array
     {
-        $registered = [$this->registeredProperties, $this->undecidedRegistrations];
+        $registered = [$this->registeredProperties, $this->registrationLayers, $this->undecidedRegistrations];
         $rules = $this->rankLayers($this->sheetRules($css, $orderOffset, $condition));
-        [$this->registeredProperties, $this->undecidedRegistrations] = $registered;
+        [$this->registeredProperties, $this->registrationLayers, $this->undecidedRegistrations] = $registered;
 
         return $rules;
     }
@@ -2036,7 +2057,8 @@ class CssParser
      *   win the colour, a background property of that range or the opacity of the element or an ancestor (maybeDeclares());
      *   or the cascade layer order is ambiguous (a viewport or undecidable @supports condition or an escaped layer name
      *   could change it, see rankLayers()), so the winning declarations are unknown; or the text has the default colour
-     *   and the colour scheme that decides it is uncertain (colorScheme());
+     *   and the colour scheme that decides it is uncertain (colorScheme()); or the text colour or a background of that
+     *   range is the browser's own for the element in a dark scheme (ownColours());
      * - `limit`: the index is truncated (isTruncated()), or a maybe rule may hide the text: by display, visibility or
      *   content-visibility on the element or an ancestor (maybeHidden()), or by clipping it to nothing or keeping it from
      *   being clipped (clippingUncertain()).
@@ -3143,9 +3165,10 @@ class CssParser
      * Register a custom property from the name and the block of an @property rule. As in a browser an invalid rule
      * registers nothing and an earlier valid one stays: it needs a `syntax` (PROPERTY_SYNTAX), `inherits`, and an
      * `initial-value` without var() that is no CSS-wide keyword, which only the syntax `*` may leave out. Invalid
-     * descriptors are ignored. The last rule in document order wins; that a browser prefers the one in the later cascade
-     * layer is not modelled. Behind an undecidable @supports a rule that would change the registration makes the name
-     * approximate instead (undecidedRegistrations). Neither the initial value nor a declared value is checked against the
+     * descriptors are ignored. The last rule in document order wins. A rule that would change the registration makes the
+     * name approximate (undecidedRegistrations) when it is in another cascade layer, whose order decides in a browser, and
+     * instead of registering when it is behind an undecidable @supports or has a nested block, which takes the descriptor
+     * after it along in a browser. Neither the initial value nor a declared value is checked against the
      * syntax or computed by it (`em` in a registered <length> stays relative to where it is used). Only names
      * parseProperties() reads are registered: a declaration of another one would be missed.
      */
@@ -3180,15 +3203,27 @@ class CssParser
         }
 
         $registration = [strtolower($descriptors['inherits']) === 'true', $initial, ! isset($m[2])];
+        $before = $this->registeredProperties[$name] ?? null;
+        $layer = $this->currentLayer;
 
-        if ($this->undecided) {
-            $this->undecidedRegistrations += $registration === ($this->registeredProperties[$name] ?? null) ? [] : [$name => true];
+        if ($this->undecided || str_contains($block, '{')) {
+            if ($registration !== $before) {
+                $this->undecidedRegistrations[$name] = ($this->undecidedRegistrations[$name] ?? $layer) === $layer ? $layer : false;
+            }
 
             return;
         }
 
+        $sameLayer = ($this->registrationLayers[$name] ?? $layer) === $layer;
+
+        if (! $sameLayer && $registration !== $before) {
+            $this->undecidedRegistrations[$name] = false;
+        } elseif (($this->undecidedRegistrations[$name] ?? null) === $layer) {
+            unset($this->undecidedRegistrations[$name]);
+        }
+
         $this->registeredProperties[$name] = $registration;
-        unset($this->undecidedRegistrations[$name]);
+        $this->registrationLayers[$name] = $sameLayer || $registration !== $before ? $layer : false;
     }
 
     private static function isCssWideKeyword(string $value): bool
@@ -3979,19 +4014,23 @@ class CssParser
                 [$value, $nested] = $keyword === 'initial' ? [$initial, false] : $this->declaredCustomProperty($node, $nodeKey, $id, $name, $raw, $depth);
                 $maybe = $maybe || $nested;
 
-                if ($value !== null || ! $typed || $keyword === 'initial') {
+                if ($value === null && $typed && $keyword !== 'initial') {
+                    $keyword = 'unset'; // invalid at computed-value time
+                } elseif ($keyword !== 'initial' && is_string($value) && self::isCssWideKeyword($value)) {
+                    $keyword = strtolower(trim($value)); // from the fallback of a var()
+                    $value = $initial;
+                    $maybe = $maybe || $keyword === 'revert-layer';
+                }
+
+                if (! in_array($keyword, self::INHERITING_KEYWORDS, true)) {
                     $result = [$value, $maybe];
 
                     break;
                 }
-
-                $keyword = 'unset'; // invalid at computed-value time
             }
 
             // The root inherits the initial value; without an own declaration rootCustomProperty() decides (:host).
-            $root = ! $node->parentNode instanceof DOMElement;
-
-            if ($root ? $keyword !== null && isset($this->registeredProperties[$name]) : ! $inherits && $keyword !== 'inherit') {
+            if ($node->parentNode instanceof DOMElement ? ! $inherits && $keyword !== 'inherit' : $keyword !== null) {
                 $result = [$initial, $maybe];
 
                 break;
@@ -4195,7 +4234,7 @@ class CssParser
 
         [$value, $approximate] = $this->declaredCustomProperty($root, $rootKey, -1, $name, $raw, $depth);
 
-        return [$value ?? ($typed ? $initial : null), $approximate];
+        return [($value === null && $typed) || (is_string($value) && self::isCssWideKeyword($value)) ? $initial : $value, $approximate];
     }
 
     /**
@@ -4285,12 +4324,22 @@ class CssParser
             }
         }
 
-        foreach ($winners as $name => $winner) {
-            $keyword = strtolower(trim($winner['declaration']['value']));
+        foreach ($winners as $name => ['declaration' => ['value' => $value, 'important' => $important], 'weight' => $weight]) {
+            $keyword = strtolower(trim($value));
 
-            // A universal inherit is the same as no declaration, except for a name registered without inheritance.
-            if (! in_array($keyword, self::INHERITING_KEYWORDS, true) || ($keyword === 'inherit' && ! ($this->registeredProperties[$name][0] ?? true))) {
+            // A universal inherit is the same as no declaration, except where it outweighs one and for a name registered without inheritance.
+            if ($important || ! in_array($keyword, self::INHERITING_KEYWORDS, true) || ($keyword === 'inherit' && ! ($this->registeredProperties[$name][0] ?? true))) {
                 $this->universalNames[$name] = true;
+
+                continue;
+            }
+
+            foreach ($this->declarers[$name] as $position) {
+                if ($this->declarationWeight($position, $name) < $weight) {
+                    $this->universalNames[$name] = true;
+
+                    break;
+                }
             }
         }
 
@@ -5035,7 +5084,8 @@ class CssParser
     /**
      * The element's own background colour: the winning `background-color`, or the colour in the final layer of a winning
      * `background` shorthand, var() substituted. inherit takes the parent's own colour, initial and unset none,
-     * currentcolor the text colour; an unresolvable substitution is unknown.
+     * currentcolor the text colour; an unresolvable substitution is unknown. Without a declaration the estimate of
+     * ownColours() counts, as unknown.
      *
      * @param  list<string>  $parentUncertainty
      * @return array{0: ?Color, 1: list<string>} the colour (null: none or unknown) and its uncertainty
@@ -5043,6 +5093,15 @@ class CssParser
     private function backgroundColor(DOMElement $element, string $key, ?Color $parentColor, array $parentUncertainty): array
     {
         $declared = $this->winningDeclaration($element, $key, 'background-color', 'background');
+
+        // `revert` and `revert-layer` go back to the browser's own background, as no declaration does.
+        if ($declared === null || in_array(strtolower(trim($declared[0])), ['revert', 'revert-layer'], true)) {
+            $own = $this->ownColours($element, $key)[1];
+
+            if ($own !== null) {
+                return [$own, ['colour']];
+            }
+        }
 
         if ($declared === null) {
             return [null, []];
@@ -5429,7 +5488,8 @@ class CssParser
     /**
      * The element's text colour: its winning `color` declaration, var() substituted, else the parent's (black at the
      * root), with its uncertainty: `colour` for an unresolvable or approximate substitution or a colour Color cannot
-     * parse exactly (the parent's colour is then the estimate), or a maybe rule that could win `color` (maybeDeclares()).
+     * parse exactly (the parent's colour is then the estimate), or a maybe rule that could win `color` (maybeDeclares()),
+     * or the estimate of ownColours() for an element without a declaration.
      * Only an inherited colour carries the parent's uncertainty.
      *
      * @return array{0: Color, 1: list<string>}
@@ -5464,7 +5524,9 @@ class CssParser
         $value = $this->declarations($element, $key)['color']['value'] ?? null;
 
         if ($value === null) {
-            return [$parent, $inherited];
+            $own = $this->ownColours($element, $key)[0];
+
+            return $own === null ? [$parent, $inherited] : [$own, ['colour']];
         }
 
         [$value, $approximate] = $this->substituteValue($element, $key, $value);
@@ -5473,7 +5535,10 @@ class CssParser
 
         // inherit, unset (color inherits) and currentcolor (on `color` itself the inherited colour) are the parent's colour.
         if ($keyword === 'inherit' || $keyword === 'unset' || $keyword === 'currentcolor') {
-            return [$parent, $this->uncertainty($inherited, $substitution)];
+            // A document element has nothing to inherit from: a browser takes black, whatever the scheme.
+            return $node instanceof DOMElement || Element::tag($element) !== 'html'
+                ? [$parent, $this->uncertainty($inherited, $substitution)]
+                : [new Color(0, 0, 0), $substitution];
         }
 
         if ($keyword === 'initial') {
@@ -5492,6 +5557,41 @@ class CssParser
     }
 
     /**
+     * The text colour and background a browser gives the element where no rule of the page does (OWN_COLOURS; null: none):
+     * a link, a button, a form field, a dialog, a popover and <mark> do not take the text colour of the page. Only where the
+     * scheme of the element or the page is dark or uncertain: a light page is measured with the colours of the parent.
+     *
+     * @return array{0: ?Color, 1: ?Color}
+     */
+    private function ownColours(DOMElement $element, string $key): array
+    {
+        $kind = match (true) {
+            $element->hasAttribute('popover') => 'canvas',
+            default => match (Element::tag($element)) {
+                'a' => Element::declares($element, 'href') ? 'link' : null,
+                'button', 'select' => 'button',
+                'input', 'textarea' => 'field',
+                'dialog' => 'canvas',
+                'mark' => 'mark',
+                default => null,
+            },
+        };
+
+        if ($kind === null) {
+            return [null, null];
+        }
+
+        [$dark, $uncertain] = $this->colorScheme($element, $key);
+        [$root, $rootKey] = $this->rootContext();
+
+        if (! $dark && ! $uncertain && ($root === null || $this->rootScheme($root, $rootKey) === [false, false])) {
+            return [null, null];
+        }
+
+        return array_map(fn (?string $hex): ?Color => $hex === null ? null : Color::parse($hex), self::OWN_COLOURS[$kind][$dark ? 'dark' : 'light']);
+    }
+
+    /**
      * The colour scheme that decides the canvas and the default text colour: colorScheme() of the document element. The
      * root of a fragment is no document element, its declarations do not reach the canvas: there only the page's own scheme counts.
      *
@@ -5507,7 +5607,8 @@ class CssParser
      * `color-scheme`, a var() substitution is approximate, or the value is one the parser cannot decide (revert-layer, a
      * function, longer than MAX_COLOR_SCHEME_BYTES). `color-scheme` inherits. Dark is a list with `dark` and without
      * `light`: with both, a visitor without a preference sees the light one (PREFERENCE_DEFAULTS). `normal`, also the
-     * initial value, is the page's own scheme (pageIsDark()).
+     * initial value, is the page's own scheme (pageIsDark()). On the root `all`, which resets the scheme and the text
+     * colour, makes it uncertain where one of the two is dark.
      *
      * @return array{0: bool, 1: bool}
      */
@@ -5532,12 +5633,33 @@ class CssParser
             default => [self::namesDarkOnly($value), false],
         };
 
-        return $this->colorSchemeCache[$key] = [$dark, $uncertain || $undecidable || $approximate || $this->maybeWins($element, $key, ['color-scheme'])];
+        $uncertain = $uncertain || $undecidable || $approximate || $this->maybeWins($element, $key, ['color-scheme'])
+            || (! $node instanceof DOMElement && ($dark || $this->pageIsDark()) && $this->declaresAll($element, $key));
+
+        return $this->colorSchemeCache[$key] = [$dark, $uncertain];
+    }
+
+    /** Whether a rule that applies or may apply to the element, or its style attribute, declares `all`. One scan of the rules. */
+    private function declaresAll(DOMElement $element, string $key): bool
+    {
+        $positions = array_fill_keys([
+            ...$this->index[$key] ?? [], ...$this->customIndex[$key] ?? [], ...$this->maybeIndex[$key] ?? [],
+            ...$this->universalCustomRules, ...$this->universalClippingRules, ...$this->universalMaybeRules,
+        ], true);
+
+        foreach ($this->rules as $position => $rule) {
+            // Beyond MAX_CLIPPING_RULES no rule that only declares `all` is indexed.
+            if (isset($rule['properties']['all']) && ($this->clippingTruncated || isset($positions[$position]))) {
+                return true;
+            }
+        }
+
+        return isset($this->inlineStyle($element)['all']);
     }
 
     /**
      * Whether the page's own scheme is dark, which an element with `color-scheme: normal` uses: that of the first
-     * `<meta name="color-scheme">` with a valid value, anywhere in the document outside <template> and <noscript>.
+     * `<meta name="color-scheme">` with a valid value, anywhere in the document outside INERT_CONTENT.
      */
     private function pageIsDark(): bool
     {
@@ -5545,7 +5667,7 @@ class CssParser
             return $this->pageDark;
         }
 
-        foreach ($this->document?->query('//meta[@name and @content and not(ancestor::template) and not(ancestor::noscript)]') ?? [] as $meta) {
+        foreach ($this->document?->query('//meta[@name and @content][not(ancestor::'.implode(' or ancestor::', self::INERT_CONTENT).')]') ?? [] as $meta) {
             $content = $meta->getAttribute('content');
 
             if (strtolower($meta->getAttribute('name')) === 'color-scheme' && preg_match(self::COLOR_SCHEME, $content) === 1) {
