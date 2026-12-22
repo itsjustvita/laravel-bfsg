@@ -1359,6 +1359,7 @@ class CssParserTest extends TestCase
             'the first meta' => ['<html><head>'.$meta('light', 'dark')."</head>$p", ...$light],
             'the first meta, normal' => ['<html><head>'.$meta('normal', 'dark')."</head>$p", ...$light],
             'an invalid meta is passed over' => ['<html><head>'.$meta('', 'only', 'dark, light', 'dark;', 'dark')."</head>$p", ...$dark],
+            'meta with a comma' => ['<html><head>'.$meta('dark, light')."</head>$p", ...$light],
             'meta in a template' => ['<html><head><template>'.$meta('dark')."</template></head>$p", ...$light],
             'meta in a noscript' => ['<html><head><noscript>'.$meta('dark')."</noscript></head>$p", ...$light],
             'meta, nested normal' => [$rule('html{color-scheme:light} div{color-scheme:normal} p{color:initial}', body: $meta('dark').'<div><p id="t">x</p></div>'), '#ffffff', '#ffffff'],
