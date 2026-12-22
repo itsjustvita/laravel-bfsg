@@ -5,8 +5,11 @@ namespace ItsJustVita\LaravelBfsg\Tests\Unit\Http;
 use GuzzleHttp\Handler\ProxyEnvironment;
 use GuzzleHttp\ProxyOptions;
 use Illuminate\Auth\GenericUser;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Response;
 use Illuminate\Log\Context\Repository;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Artisan;
@@ -14,6 +17,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Http;
+use Illuminate\View\ViewException;
 use ItsJustVita\LaravelBfsg\Bfsg;
 use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
 use ItsJustVita\LaravelBfsg\Http\AuthenticatedHttpClient;
@@ -220,30 +224,110 @@ class UrlFetcherTest extends TestCase
         );
     }
 
+    // Laravel does not log every exception (abort(), dontReport()): the log is named only for one it reports.
+    public function test_without_debug_mode_the_log_is_named_only_for_a_reported_exception(): void
+    {
+        config()->set('app.debug', false);
+        $this->app['router']->get('/down', fn () => abort(503, 'Down since 10:00'));
+        $this->app['router']->get('/boom', fn () => throw new \RuntimeException('boom'));
+        $this->app['router']->get('/ignored', fn () => throw new \DomainException('boom'));
+        $this->app->make(ExceptionHandler::class)->dontReport(\DomainException::class);
+
+        $this->assertSame(
+            'Fetching http://localhost/down failed with HTTP 503. Cause: Symfony\Component\HttpKernel\Exception\HttpException.',
+            $this->failure('/down')->getMessage(),
+        );
+        $this->assertStringEndsWith(' Cause: DomainException.', $this->failure('/ignored')->getMessage());
+        $this->assertStringEndsWith(' Cause: RuntimeException; the application\'s log has the details.', $this->failure('/boom')->getMessage());
+    }
+
+    public function test_a_handler_that_cannot_tell_what_it_reports_keeps_the_reference_to_the_log(): void
+    {
+        config()->set('app.debug', false);
+        $this->app['router']->get('/down', fn () => abort(503));
+        $this->app->instance(ExceptionHandler::class, new class
+        {
+            public function report(\Throwable $e): void {}
+
+            public function render(mixed $request, \Throwable $e): Response
+            {
+                return new Response('Down', 503);
+            }
+        });
+
+        $this->assertStringEndsWith('\HttpException; the application\'s log has the details.', $this->failure('/down')->getMessage());
+    }
+
     public function test_the_cause_of_a_failing_view_is_the_exception_below_the_view_exceptions(): void
     {
-        $views = storage_path('framework/bfsg-views-'.bin2hex(random_bytes(4)));
-        mkdir($views, 0777, true);
-        file_put_contents($views.'/outer.blade.php', "<main>\n@include('inner')\n</main>");
-        file_put_contents($views.'/inner.blade.php', "<p>\n@php(throw new \\DomainException('No widget'))\n</p>");
+        $views = [
+            'outer' => "<main>\n@include('inner')\n</main>",
+            'inner' => "<p>\n@php(throw new \\DomainException('No widget (View: none)'))\n</p>",
+        ];
+
+        $this->withViews($views, function (string $path) {
+            // The template, not the compiled file: that name is a hash and its lines are others
+            config()->set('app.debug', true);
+            $this->assertStringEndsWith(" Cause: DomainException: No widget (View: none) ({$path}/inner.blade.php)", $this->failure('/inner')->getMessage());
+            $this->assertStringEndsWith(" Cause: DomainException: No widget (View: none) ({$path}/inner.blade.php)", $this->failure('/outer')->getMessage());
+
+            // The handler gets, and reports, the view exception: what it does with a DomainException does not matter
+            config()->set('app.debug', false);
+            $this->app->make(ExceptionHandler::class)->dontReport(\DomainException::class);
+            $this->assertStringEndsWith(' Cause: DomainException; the application\'s log has the details.', $this->failure('/outer')->getMessage());
+        });
+    }
+
+    public function test_the_cause_of_a_failing_query_in_a_view_shows_neither_sql_nor_bindings(): void
+    {
+        $views = ['prices' => "<p>\n@php(\\Illuminate\\Support\\Facades\\DB::select('select * from bfsg_missing where token = ?', ['s3cret']))\n</p>"];
+
+        $this->withViews($views, function (string $path) {
+            config()->set('app.debug', true);
+            $this->assertStringEndsWith(
+                " Cause: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing ({$path}/prices.blade.php)",
+                $this->failure('/prices')->getMessage(),
+            );
+        });
+    }
+
+    public function test_a_view_exception_without_a_view_keeps_the_file_and_line(): void
+    {
+        config()->set('app.debug', true);
+        $this->app['router']->get('/widget', fn () => throw new ViewException('No view', 0, 1, 'x.php', 1, new \DomainException('No widget')));
+        $line = __LINE__ - 1;
+
+        $this->assertStringEndsWith(' Cause: DomainException: No widget ('.__FILE__.':'.$line.')', $this->failure('/widget')->getMessage());
+    }
+
+    /**
+     * Runs $test with a route per view (`/name`) and Blade reading and compiling in a directory of its own.
+     *
+     * @param  array<string, string>  $views  name => Blade template
+     * @param  callable(string): void  $test  gets the directory, relative to the application
+     */
+    private function withViews(array $views, callable $test): void
+    {
+        $directory = storage_path('framework/bfsg-views-'.bin2hex(random_bytes(4)));
+        mkdir($directory, 0777, true);
 
         try {
-            config()->set('view.compiled', $views);
+            config()->set('view.compiled', $directory);
             $this->app->forgetInstance('blade.compiler');
             $this->app->forgetInstance('view.engine.resolver');
             $this->app->forgetInstance('view');
             Facade::clearResolvedInstances();
-            $this->app['view']->addLocation($views);
-            $this->app['router']->get('/widget', fn () => view('outer'));
+            $this->app['view']->addLocation($directory);
 
-            config()->set('app.debug', true);
-            $this->assertMatchesRegularExpression('~ Cause: DomainException: No widget \(storage/framework/'.basename($views).'/\w+\.php:2\)$~', $this->failure('/widget')->getMessage());
+            foreach ($views as $name => $template) {
+                file_put_contents("{$directory}/{$name}.blade.php", $template);
+                $this->app['router']->get("/{$name}", fn () => view($name));
+            }
 
-            config()->set('app.debug', false);
-            $this->assertStringEndsWith(' Cause: DomainException; the application\'s log has the details.', $this->failure('/widget')->getMessage());
+            $test('storage/framework/'.basename($directory));
         } finally {
-            array_map(unlink(...), glob($views.'/*') ?: []);
-            rmdir($views);
+            array_map(unlink(...), glob($directory.'/*') ?: []);
+            rmdir($directory);
         }
     }
 
@@ -342,6 +426,25 @@ class UrlFetcherTest extends TestCase
 
         $this->assertSame('RuntimeException: https://shop.test/ failed', $failure->cause);
         $this->assertSame('Fetching https://shop.test/ failed with HTTP 500. Cause: RuntimeException: https://shop.test/ failed', $failure->getMessage());
+    }
+
+    // The messages of Guzzle and of drivers hold URLs of their own: a proxy, a redirect target.
+    public function test_the_detail_of_a_failed_request_shows_no_credentials(): void
+    {
+        $details = [
+            'cURL error 7: Failed to connect to https://proxy:s3cret@proxy.test:8080 (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://example.com/x' => 'Could not connect to https://example.com/x: cURL error 7: Failed to connect to https://proxy.test:8080 (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://example.com/x',
+            'cURL error 28: Operation timed out for https://me:s3cret@example.com/next?a=1' => 'Fetching https://example.com/x failed: cURL error 28: Operation timed out for https://example.com/next?a=1',
+        ];
+
+        foreach ($details as $detail => $message) {
+            Http::swap(new Factory);
+            Http::fake(fn () => throw new ConnectionException($detail));
+
+            $this->assertSame($message, $this->failure('https://example.com/x')->getMessage());
+        }
+
+        $this->app['router']->get('/late', fn () => response()->stream(fn () => throw new \RuntimeException('No answer from mysql://root:s3cret@db.internal/app')));
+        $this->assertStringEndsWith('No answer from mysql://db.internal/app', $this->failure('/late')->getMessage());
     }
 
     public function test_same_origin_stylesheets_are_inlined_in_place(): void

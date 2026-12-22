@@ -8,7 +8,7 @@ use RuntimeException;
 /**
  * A page could not be fetched as HTML; `status` is the final HTTP status when there was one, `cause` what a page of this
  * application died of (InProcessFetcher), as the message shows it. Credentials in the URL (`user:pass@`) are removed from
- * `url`, `cause` and the message.
+ * `url`, `cause` and the message, those in the other URLs of an HTTP client's or driver's message as well.
  */
 final class FetchFailed extends RuntimeException
 {
@@ -90,11 +90,11 @@ final class FetchFailed extends RuntimeException
 
     public static function error(string $url, string $detail): self
     {
-        return new self("Fetching {$url} failed: {$detail}", $url);
+        return new self("Fetching {$url} failed: ".Sanitizer::redactUrls($detail), $url);
     }
 
     public static function connection(string $url, string $detail): self
     {
-        return new self("Could not connect to {$url}: {$detail}", $url);
+        return new self("Could not connect to {$url}: ".Sanitizer::redactUrls($detail), $url);
     }
 }

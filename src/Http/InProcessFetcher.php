@@ -6,6 +6,7 @@ use Closure;
 use GuzzleHttp\Psr7\Uri;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\QueryException;
@@ -291,20 +292,25 @@ class InProcessFetcher
 
     /**
      * The exception behind a server error, which Laravel's handler leaves on the response, as one line without control
-     * characters; null for any other response. View exceptions stand for the one thrown in the view. The message and the
-     * place are for debug mode, where Laravel shows them on the page as well: without it the class alone is named. The
-     * message of a query exception holds the SQL with its bindings, so that of the driver takes its place. Credentials in
-     * the URLs of a message are removed before it is shortened. Only the text leaves the fetch, never the exception.
+     * characters; null for any other response. View exceptions stand for the one thrown in the view, whose template is then
+     * the place. The message and the place are for debug mode, where Laravel shows them on the page as well: without it the
+     * class alone is named, with a reference to the log when the handler reports the exception it got. The message of a
+     * query exception holds the SQL with its bindings, so that of the driver takes its place. Credentials in the URLs of a
+     * message are removed before it is shortened. Only the text leaves the fetch, never the exception.
      */
     private function cause(Response $response): ?string
     {
-        $exception = $response->getStatusCode() >= 500 ? ($response->exception ?? null) : null;
+        $received = $response->getStatusCode() >= 500 ? ($response->exception ?? null) : null;
 
-        if (! $exception instanceof Throwable) {
+        if (! $received instanceof Throwable) {
             return null;
         }
 
+        $exception = $received;
+        $view = '';
+
         while ($exception instanceof ViewException && $exception->getPrevious() !== null) {
+            $view = $this->viewPath($exception);
             $exception = $exception->getPrevious();
         }
 
@@ -312,13 +318,34 @@ class InProcessFetcher
         $class = get_debug_type($exception);
 
         if (! $this->app->make('config')->get('app.debug')) {
-            return $class."; the application's log has the details.";
+            return $class.($this->isReported($received) ? "; the application's log has the details." : '.');
         }
 
         $line = fn (string $text): string => trim((string) preg_replace('/\s+/u', ' ', str_replace($this->app->basePath().'/', '', Sanitizer::redactUrls(Sanitizer::terminal($text)))));
         $message = Sanitizer::truncate($line($exception instanceof QueryException ? (string) $exception->getPrevious()?->getMessage() : $exception->getMessage()), self::MAX_CAUSE_MESSAGE);
+        $place = $view === '' ? $line($exception->getFile()).':'.$exception->getLine() : $line($view);
 
-        return $class.($message === '' ? '' : ': '.$message).' ('.$line($exception->getFile()).':'.$exception->getLine().')';
+        return $class.($message === '' ? '' : ': '.$message).' ('.$place.')';
+    }
+
+    /**
+     * The template Laravel names at the end of a view exception's message (` (View: /path/x.blade.php)`), else ''. The
+     * exception itself was thrown in the compiled file, whose name is a hash and whose lines are not those of the template.
+     */
+    private function viewPath(ViewException $exception): string
+    {
+        $message = $exception->getMessage();
+        $start = strrpos($message, ' (View: ');
+
+        return $start !== false && str_ends_with($message, ')') ? substr($message, $start + strlen(' (View: '), -1) : '';
+    }
+
+    /** Whether the application's handler reports $exception (it skips abort() and dontReport()); true when it cannot tell. */
+    private function isReported(Throwable $exception): bool
+    {
+        $handler = $this->app->make(ExceptionHandler::class);
+
+        return ! method_exists($handler, 'shouldReport') || $handler->shouldReport($exception);
     }
 
     /** The body of a response that is not streamed (OutputCapture reads streamed ones). */
