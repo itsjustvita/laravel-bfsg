@@ -1662,6 +1662,32 @@ class CssParserTest extends TestCase
         }
     }
 
+    /** @return array<string, array{0: string, 1: string, 2: list<string>}> the declarations of one block, the background and its uncertainty */
+    public static function backgroundsInOneBlock(): array
+    {
+        return [
+            'the shorthand resets the colour before it' => ['background-color:#fff;background:#222', '#222222', []],
+            'the colour after the shorthand counts' => ['background:#222;background-color:#eee', '#eeeeee', []],
+            'the last of three' => ['background:#222;background-color:#eee;background:#333', '#333333', []],
+            'the shorthand without a colour' => ['background-color:#222;background:none', '#ffffff', []],
+            'an image before the shorthand' => ['background-image:url(a.png);background:#222', '#222222', []],
+            'an image after the shorthand' => ['background:#222;background-image:url(a.png)', '#222222', ['backdrop']],
+            'an important colour stays' => ['background-color:#222!important;background:#eee', '#222222', []],
+            'both important' => ['background-color:#222!important;background:#eee!important', '#eeeeee', []],
+            'a keyword' => ['background-color:#222;background:inherit', '#ffffff', []],
+            'a gradient' => ['background-color:#222;background:linear-gradient(#fff,#fff)', '#ffffff', ['backdrop']],
+        ];
+    }
+
+    /** @param  list<string>  $uncertainty */
+    #[DataProvider('backgroundsInOneBlock')]
+    public function test_a_background_shorthand_resets_what_stands_before_it(string $block, string $background, array $uncertainty): void
+    {
+        foreach (['<html><head><style>p{%s}</style></head><body><p id="t">x</p></body></html>', '<html><head></head><body><p id="t" style="%s">x</p></body></html>'] as $page) {
+            $this->assertSame(['#000000', $background, $uncertainty], $this->pageColors(sprintf($page, $block)));
+        }
+    }
+
     /** @return array<string, array{0: string, 1: string, 2: string, 3?: bool}> an element a browser colours itself, its text colour and background in Chromium 161 on a dark page, whether the browser paints that background */
     public static function ownColours(): array
     {
@@ -1674,9 +1700,6 @@ class CssParserTest extends TestCase
             'select' => ['<select><option id="t">x</option></select>', '#ffffff', '#6b6b6b'],
             'textarea' => ['<textarea id="t">x</textarea>', '#ffffff', '#3b3b3b'],
             'input' => ['<input id="t">', '#ffffff', '#3b3b3b'],
-            'dialog' => ['<dialog open id="t">x</dialog>', '#ffffff', '#121212'],
-            'popover' => ['<div popover id="t">x</div>', '#ffffff', '#121212'],
-            'button as a popover' => ['<button popover="manual" id="t">x</button>', '#ffffff', '#121212'],
             'mark' => ['<mark id="t">x</mark>', '#000000', '#ffff00'],
         ];
     }
@@ -1699,10 +1722,29 @@ class CssParserTest extends TestCase
         $this->assertSame([$foreground, $painted ? $background : '#ffffff', ['colour']], $page('body{color-scheme:dark}', ''), 'a dark part of a light page');
     }
 
+    // A dialog and a popover take the system colours, which are those of a page without colours of its own: they are known.
+    public function test_a_dialog_and_a_popover_start_with_the_colours_of_a_dark_page(): void
+    {
+        $page = fn (string $css, string $element, string $attributes = ' style="color-scheme:dark"'): array => $this->pageColors("<html$attributes><head><style>$css</style></head><body><i class=\"x\"></i><div>$element</div></body></html>");
+
+        foreach (['<dialog open id="t">x</dialog>', '<div popover id="t">x</div>', '<button popover="manual" id="t">x</button>', '<dialog open><b id="t">x</b></dialog>'] as $element) {
+            $own = 'dialog,[popover]';
+
+            $this->assertSame(['#ffffff', '#121212', []], $page('', $element), $element);
+            $this->assertSame(['#ffffff', '#121212', []], $page('body{color:#f00;background:#fff}', $element), "$element: not those of the parent");
+            $this->assertSame(['#ffffff', '#404040', []], $page($own.'{background:#404040}', $element), $element);
+            $this->assertSame(['#eeeeee', '#121212', []], $page($own.'{color:#eee;background:revert}', $element), $element);
+            $this->assertSame(['colour'], $page($own.'{color:#eee;background:revert-layer}', $element)[2], $element);
+            $this->assertSame(['#ffffff', '#121212', []], $page('body{color-scheme:dark}', $element, ''), "$element in a dark part of a light page");
+            $this->assertSame(['#000000', '#ffffff', []], $page('body{color-scheme:light}', $element), "$element in a light part of a dark page");
+            $this->assertContains('colour', $page('html{color-scheme:dark} html:has(.x){color-scheme:light}', $element, '')[2], "$element: the scheme is uncertain");
+        }
+    }
+
     // Control: a light page is measured as before, with the colours of the parent.
     public function test_elements_with_their_own_colours_are_unchanged_on_a_light_page(): void
     {
-        foreach (self::ownColours() as [$element]) {
+        foreach ([...self::ownColours(), ['<dialog open id="t">x</dialog>'], ['<div popover id="t">x</div>']] as [$element]) {
             foreach (['', 'html{color-scheme:light}', 'html{color-scheme:light dark}', '@media (prefers-color-scheme:dark){html{color-scheme:dark}}'] as $css) {
                 $page = fn (string $css): array => $this->pageColors("<html><head><style>$css</style></head><body><div>$element</div></body></html>");
 

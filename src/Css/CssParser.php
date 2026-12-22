@@ -188,7 +188,7 @@ class CssParser
 
     /**
      * The text colour and background Chromium's stylesheet gives the elements it colours itself (ownColours(); null: none),
-     * for a light and a dark scheme. Other browsers differ: they are estimates.
+     * for a light and a dark scheme. Other browsers differ: they are estimates, except the system colours of `canvas`.
      */
     private const OWN_COLOURS = [
         'link' => ['light' => ['#0000ee', null], 'dark' => ['#9e9eff', null]],
@@ -1609,7 +1609,8 @@ class CssParser
     /**
      * Declarations of a block (or style attribute): names lowercased, `!important` detected and stripped,
      * `;` inside parentheses or quotes (data URIs, url()) does not split, nested blocks are skipped. An invalid
-     * `color-scheme` is dropped, as in a browser: an earlier or lighter declaration applies.
+     * `color-scheme` is dropped, as in a browser: an earlier or lighter declaration applies. A `background` removes the
+     * colour and the image declared before it.
      *
      * @return array<string, array{value: string, important: bool}>
      */
@@ -1644,6 +1645,14 @@ class CssParser
 
             if (isset($properties[$name]) && $properties[$name]['important'] && ! $important) {
                 continue;
+            }
+
+            if ($name === 'background') {
+                foreach (['background-color', 'background-image'] as $longhand) { // reset by the shorthand
+                    if (isset($properties[$longhand]) && ($important || ! $properties[$longhand]['important'])) {
+                        unset($properties[$longhand]);
+                    }
+                }
             }
 
             $properties[$name] = ['value' => $value, 'important' => $important];
@@ -5085,7 +5094,7 @@ class CssParser
      * The element's own background colour: the winning `background-color`, or the colour in the final layer of a winning
      * `background` shorthand, var() substituted. inherit takes the parent's own colour, initial and unset none,
      * currentcolor the text colour; an unresolvable substitution is unknown. Without a declaration the estimate of
-     * ownColours() counts, as unknown.
+     * ownColours() counts.
      *
      * @param  list<string>  $parentUncertainty
      * @return array{0: ?Color, 1: list<string>} the colour (null: none or unknown) and its uncertainty
@@ -5096,10 +5105,10 @@ class CssParser
 
         // `revert` and `revert-layer` go back to the browser's own background, as no declaration does.
         if ($declared === null || in_array(strtolower(trim($declared[0])), ['revert', 'revert-layer'], true)) {
-            $own = $this->ownColours($element, $key)[1];
+            [, $own, $uncertainty] = $this->ownColours($element, $key);
 
             if ($own !== null) {
-                return [$own, ['colour']];
+                return [$own, strtolower(trim($declared[0] ?? '')) === 'revert-layer' ? ['colour'] : $uncertainty];
             }
         }
 
@@ -5524,9 +5533,9 @@ class CssParser
         $value = $this->declarations($element, $key)['color']['value'] ?? null;
 
         if ($value === null) {
-            $own = $this->ownColours($element, $key)[0];
+            [$own, , $uncertainty] = $this->ownColours($element, $key);
 
-            return $own === null ? [$parent, $inherited] : [$own, ['colour']];
+            return $own === null ? [$parent, $inherited] : [$own, $uncertainty];
         }
 
         [$value, $approximate] = $this->substituteValue($element, $key, $value);
@@ -5560,8 +5569,10 @@ class CssParser
      * The text colour and background a browser gives the element where no rule of the page does (OWN_COLOURS; null: none):
      * a link, a button, a form field, a dialog, a popover and <mark> do not take the text colour of the page. Only where the
      * scheme of the element or the page is dark or uncertain: a light page is measured with the colours of the parent.
+     * With the uncertainty of both: `colour`, except for a dialog and a popover of a known scheme, whose system colours are
+     * those of a page without colours of its own.
      *
-     * @return array{0: ?Color, 1: ?Color}
+     * @return array{0: ?Color, 1: ?Color, 2: list<string>}
      */
     private function ownColours(DOMElement $element, string $key): array
     {
@@ -5578,17 +5589,19 @@ class CssParser
         };
 
         if ($kind === null) {
-            return [null, null];
+            return [null, null, []];
         }
 
         [$dark, $uncertain] = $this->colorScheme($element, $key);
         [$root, $rootKey] = $this->rootContext();
 
         if (! $dark && ! $uncertain && ($root === null || $this->rootScheme($root, $rootKey) === [false, false])) {
-            return [null, null];
+            return [null, null, []];
         }
 
-        return array_map(fn (?string $hex): ?Color => $hex === null ? null : Color::parse($hex), self::OWN_COLOURS[$kind][$dark ? 'dark' : 'light']);
+        [$text, $background] = self::OWN_COLOURS[$kind][$dark ? 'dark' : 'light'];
+
+        return [Color::parse($text), $background === null ? null : Color::parse($background), $kind === 'canvas' && ! $uncertain ? [] : ['colour']];
     }
 
     /**
@@ -5687,7 +5700,7 @@ class CssParser
     }
 
     /**
-     * The value of whichever of a longhand and its shorthand wins the cascade for the element (the longhand on a tie),
+     * The value of whichever of a longhand and its shorthand wins the cascade for the element (the longhand on a tie: parseProperties() removes one before its `background`),
      * and whether it is the shorthand; null when neither is declared.
      *
      * @return array{0: string, 1: bool}|null

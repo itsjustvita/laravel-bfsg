@@ -1444,8 +1444,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([], $this->analyze($this->page('html{color-scheme:dark} p{color:#aaa}', '<p>Text</p>')), '#aaa is 8.06:1 there (2.32:1 on white)');
     }
 
-    // D3: the verdicts memoised per style chain see the scheme: the style attribute, a class and an attribute selector.
-    // Finding 1 of the review: an element the browser colours itself is no definite error on a dark page.
+    // An element the browser colours itself is no definite error on a dark page.
     public function test_elements_with_their_own_colours_are_no_definite_error_on_a_dark_page(): void
     {
         $analyze = fn (string $css, string $body): array => array_map(
@@ -1456,7 +1455,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
 
         $this->assertSame($notice(16.86), $analyze('mark{background:#fde68a}', '<mark>Text</mark>'));
         $this->assertSame($notice(5.33), $analyze('.c{background:#fff}', '<div class="c"><button>Text</button></div>'));
-        $this->assertSame($notice(18.73), $analyze('.c{background:#fff}', '<div class="c"><dialog open>Text</dialog></div>'));
+        $this->assertSame([], $analyze('.c{background:#fff}', '<div class="c"><dialog open>Text</dialog></div>'), 'white on the dark canvas');
         $this->assertSame([[Severity::Warning, 'contrast.insufficient', 2.8]], $analyze('nav{background:#1d4ed8}', '<nav><a href="#">Text</a></nav>'), 'the default link colour');
         $this->assertSame([[Severity::Error, 'contrast.insufficient', 1.0]], $analyze('a{color:#fff;background:#fff}', '<a href="#">Text</a>'), 'colours of the author stay definite');
         $this->assertSame([], $analyze('a,button{color:inherit;background:none}', '<a href="#">Text</a><button>Text</button>'), 'a reset');
@@ -1466,10 +1465,10 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
     {
         $css = 'html{color-scheme:dark} section{color:#111} section>*{background:#fff}';
 
-        foreach (['<%s tabindex="0">Text</%s>' => ['a', 'a href="#"', 'a :href="url"'], '<%s>Text</%s>' => ['div', 'div popover', 'div popover="manual"']] as $element => [$plain, $static, $variant]) {
+        foreach (['<%s tabindex="0">Text</%s>' => ['a', 'a href="#"', 'a :href="url"', Severity::Warning], '<%s>Text</%s>' => ['div', 'div popover', 'div popover="manual"', Severity::Error]] as $element => [$plain, $static, $variant, $severity]) {
             foreach ([$static, $variant] as $coloured) {
                 $section = fn (string $start): string => '<section>'.sprintf($element, $start, strtok($start, ' ')).'</section>';
-                $violation = $this->assertHasViolation($violations = $this->analyze($this->page($css, $section($plain).$section($coloured).$section($plain))), 'contrast.insufficient', severity: Severity::Warning);
+                $violation = $this->assertHasViolation($violations = $this->analyze($this->page($css, $section($plain).$section($coloured).$section($plain))), 'contrast.insufficient', severity: $severity);
 
                 $this->assertCount(1, $violations, $coloured);
                 $this->assertSame(1, $violation->meta['occurrences'], $coloured);
@@ -1477,7 +1476,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         }
     }
 
-    // Finding 2 of the review: black on the dark canvas is invisible.
+    // Black on the dark canvas is invisible.
     public function test_an_inherited_colour_on_a_dark_root_is_black(): void
     {
         $violation = $this->assertHasViolation($this->analyze($this->page('html{color-scheme:dark;color:inherit}', '<p>Text</p>')), 'contrast.insufficient', severity: Severity::Error);
@@ -1486,6 +1485,7 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertSame([], $this->analyze($this->page('html{color-scheme:dark} *{color:inherit} .c{background:#fff}', '<div class="c">Text</div>')));
     }
 
+    // D3: the verdicts memoised per style chain see the scheme: the style attribute, a class and an attribute selector.
     public function test_the_color_scheme_is_part_of_the_style_chain(): void
     {
         $css = 'p{color:initial} .d{color-scheme:dark} [data-s=dark]{color-scheme:dark}';

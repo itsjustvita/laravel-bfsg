@@ -13,7 +13,7 @@ A minor release about contrast on real Laravel pages: class-based dark mode (Tai
 
 ### Added
 - Contrast: `:is()`, `:where()` and `:not()` with a list of selectors are evaluated, with descendant and child combinators and nested lists in them (`.dark\:text-white:where(.dark, .dark *)`, `.prose :where(a):not(:where(.not-prose, .not-prose *))`). A failing dark-mode colour is now an error with the measured ratio, a passing one is silent. Selectors with `:has()`, `:nth-child()`, `+` or `~` stay uncertain, and so do lists beyond the parser's bounds (16 arguments per list, 64 per selector, 4 levels).
-- Contrast: the `color-scheme` of the page, from CSS, the `style` attribute of `<html>` or `<meta name="color-scheme">`, decides the default background and text colour. A dark-only page starts with white text on Chromium's dark canvas (`#121212`), not black on white. `light dark` counts as light, the default preference.
+- Contrast: the `color-scheme` of the page, from CSS, the `style` attribute of `<html>` or `<meta name="color-scheme">`, decides the default background and text colour. A dark-only page starts with white text on Chromium's dark canvas (`#121212`), not black on white. Links, buttons, form fields and `<mark>` without colours of the page's own have the browser's there: a failing estimate is a warning, a passing one a notice. `light dark` counts as light, the default preference.
 - Contrast: custom properties registered with `@property` use their initial value and do not inherit when registered so. Gradients and colours of Tailwind 4 resolve.
 - `bfsg:check` and the MCP tools name the cause when a page of this application answers with a server error: `Fetching http://localhost/users failed with HTTP 500. Cause: ErrorException: Undefined variable $x (view resources/views/users.blade.php)`. The message and the place are shown only with `app.debug` on; without it the exception class alone. The SQL and bindings of a failed query are left out, and credentials in URLs are removed.
 
@@ -27,6 +27,8 @@ A minor release about contrast on real Laravel pages: class-based dark mode (Tai
 - Contrast: an escaped quote in a class name (Flux and Tailwind arbitrary variants such as `[&>[data-slot="content"]]`) no longer hides the rest of the stylesheet. In the Livewire starter kit almost a third of the CSS was lost.
 - Contrast: specificity follows the specification: `:where()` counts nothing, `:is()`, `:not()` and `:has()` count their heaviest argument, `:nth-child(… of S)` counts S.
 - Contrast: `var()` no longer glues the substituted value to its neighbours (`var(--from)var(--position)` became `#0000%`).
+- Contrast: a `background` after `background-color` or `background-image` in the same block resets them, as in the browser. The colour before it counted.
+- Contrast: `rgb(1 2 3 4)`, four channels without commas or a slash, is no valid colour.
 - Contrast: nested CSS resolves `&` after the start of a selector to the whole parent (`.card .title { .dark & { … } }`), and `&` below a list of selectors has the specificity of the heaviest one.
 - Selectors: the values of attributes that HTML compares case-insensitively (`type`, `dir`, `lang` and others) match whatever their case; escapes in quoted attribute values are decoded.
 - Contrast: a label is exempt as "disabled" only by its labeled control, not by another disabled field or by the content of a `<template>` inside it.
