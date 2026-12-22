@@ -226,6 +226,37 @@ class CssParserTest extends TestCase
         $this->assertSame($expected, (new CssParser)->calculateSpecificity($selector));
     }
 
+    /** @return array<string, array{0: string, 1: array{int, int, int}}> D2 */
+    public static function argumentListSpecificities(): array
+    {
+        return [
+            ':where() counts nothing' => [':where(#a .b)', [0, 0, 0]],
+            ':is() counts its heaviest argument' => [':is(p,#a) .b', [1, 1, 0]],
+            ':not() too' => ['a:not(.b,#c)', [1, 0, 1]],
+            ':has() too' => ['.x:has(#a,p)', [1, 1, 0]],
+            'Tailwind v4 dark variant' => ['.dark\\:x:where(.dark,.dark *)', [0, 1, 0]],
+            'a complex argument' => [':is(ul.a > li, p) b', [0, 1, 3]],
+            'compared from the left' => [':is(.a.b.c, #d p)', [1, 0, 1]],
+            'nested lists' => ['p:not(:is(.a, :where(#b) i, .c.d))', [0, 2, 1]],
+            ':where() inside :is()' => [':is(.a:where(#b), p)', [0, 1, 0]],
+            ':is() inside :where()' => [':where(:is(#a, .b)) p', [0, 0, 1]],
+            'an argument a browser drops' => [':is(*, ::before, p:after)', [0, 0, 0]],
+            'an empty list' => ['p:is()', [0, 0, 1]],
+            'case and commas in strings' => ['a:IS([title="#x,.y"], b)', [0, 1, 1]],
+            'an escaped comma and parenthesis' => [':is(.a\\,b, .c\\))', [0, 1, 0]],
+            ':nth-child() keeps its count' => ['li:nth-child(2 of .x)', [0, 2, 1]],
+            'an unclosed list' => [':is(.a .b', [0, 2, 0]],
+            'relative :has()' => ['h2:has(+ p.x)', [0, 1, 2]],
+        ];
+    }
+
+    /** @param  array{int, int, int}  $expected */
+    #[DataProvider('argumentListSpecificities')]
+    public function test_argument_lists_count_their_heaviest_argument(string $selector, array $expected): void
+    {
+        $this->assertSame($expected, (new CssParser)->calculateSpecificity($selector));
+    }
+
     public function test_selector_to_xpath_supports_the_documented_subset(): void
     {
         $document = HtmlDocument::fromHtml('<html><body><main><ul class="nav main"><li><a href="/de/kontakt" data-x="a b" id="k" lang="de-AT">K</a></li><li><a>L</a></li></ul></main></body></html>');
@@ -254,6 +285,151 @@ class CssParserTest extends TestCase
         foreach (['a:hover', 'a:focus', 'li:nth-child(2)', 'p::before', 'h1 + p', 'h1 ~ p', 'a:not(:focus-visible)', '[href="x" i]', '', '> a'] as $selector) {
             $this->assertNull($parser->simpleSelectorToXpath($selector), $selector);
         }
+    }
+
+    /** @return array<string, array{0: string, 1: list<string>}> D1: a selector with an argument list and the ids of the elements it matches at rest */
+    public static function argumentListSelectors(): array
+    {
+        return [
+            ':is() before a descendant' => [':is(.a,.b) p', ['p1', 'p2', 'p3']],
+            ':where() on the subject, itself or below' => ['.x:where(.dark, .dark *)', ['x1', 'x2']],
+            'a child combinator and a nested :not()' => [':where(.space > :not(:last-child))', ['l1', 'l2']],
+            'an argument that needs a state' => [':is(:where(.group):hover *)', []],
+            'a state in one argument only' => ['p:is(.b:hover, .lead)', ['p2']],
+            'an argument that names a pseudo-element' => [':is(.a::before,.b)', ['b1', 'p1']],
+            'a legacy pseudo-element' => [':is(.a:after,.b)', ['b1', 'p1']],
+            'only pseudo-elements' => ['p:where(::before, ::after)', []],
+            'a list in :not()' => ['a:not(.btn,.link)', ['k3']],
+            'a descendant in :not()' => ['p:not(.a p)', ['p3', 'q1', 'x2']],
+            'typography' => [':where(blockquote):not(:where([class~="not-prose"],[class~="not-prose"] *))', ['q0']],
+            'Tailwind v4 *:' => [':is(.space > *)', ['l1', 'l2', 'l3']],
+            'nested four deep' => [':is(:where(:is(:where(.a)))) > p', ['p1', 'p2']],
+            'types and case' => ['main :IS(P, blockquote):Where(.b, #q0)', ['p1', 'q0']],
+            'commas, parentheses and colons in strings' => ['a:is([title="a,b)"], [title="::x :hover"])', ['k1', 'k2']],
+            'escapes' => [':is(.w-\[calc\(1px\,2px\)\], .hover\:u)', ['k1', 'k2']],
+            'an empty list' => ['p:is()', []],
+            'a list of whitespace' => ['p:where( )', []],
+            'an empty argument' => ['p:is(.b,, .lead,)', ['p1', 'p2']],
+            'a universal argument' => ['p:where(*, ::before)', ['p1', 'p2', 'p3', 'q1', 'x2']],
+            'the negated universal' => ['p:not(*, .a)', []],
+            'nothing negated is everything' => ['p:not(:is(::before))', ['p1', 'p2', 'p3', 'q1', 'x2']],
+            'the root' => [':where(:root)', ['h']],
+            'the nearest ancestor is not the one that fits' => [':is(.n1 > .n2 .n3)', ['n5']],
+            'an :is() ancestor with ancestors of its own' => [':is(main .b) p', ['p3']],
+            'a list closed under descendants on an ancestor' => ['.c:where(.dark, .dark *) p', ['x2']],
+        ];
+    }
+
+    private const ARGUMENT_LIST_PAGE = '<html id="h"><body><main id="m"><div class="a" id="a1"><p class="b" id="p1">x</p><p class="lead" id="p2">x</p></div><div class="b" id="b1"><p id="p3">x</p></div>'
+        .'<ul class="space group" id="u1"><li id="l1">x</li><li id="l2">x</li><li id="l3">x</li></ul>'
+        .'<blockquote id="q0">x</blockquote><div class="not-prose" id="np"><blockquote id="q2"><p id="q1">x</p></blockquote></div>'
+        .'<a class="btn w-[calc(1px,2px)]" title="a,b)" id="k1">x</a><a class="link hover:u" title="::x :hover" id="k2">x</a><a id="k3">x</a>'
+        .'<section class="dark x" id="x1"><div class="c" id="c1"><p class="x" id="x2">x</p></div></section><div class="x c" id="x3"></div>'
+        .'<div class="n1" id="n1"><div class="n2" id="n2"><div class="n4" id="n3"><div class="n2" id="n4"><i class="n3" id="n5">x</i></div></div></div></div></main></body></html>';
+
+    /** @param  list<string>  $ids */
+    #[DataProvider('argumentListSelectors')]
+    public function test_argument_lists_match_what_a_browser_matches(string $selector, array $ids): void
+    {
+        $document = HtmlDocument::fromHtml(self::ARGUMENT_LIST_PAGE);
+        $parser = new CssParser;
+        $id = fn (DOMElement $element): string => $element->getAttribute('id');
+        $expression = $parser->simpleSelectorToXpath($selector);
+        $this->assertNotNull($expression);
+        $matched = array_map($id, $document->query($expression));
+        $match = $parser->matchExpression($selector)['expression'];
+        $byElement = array_filter($document->query('//*'), fn (DOMElement $element): bool => $document->xpath()->evaluate('boolean('.$match.')', $element) === true);
+
+        $this->assertSame($matched, array_values(array_map($id, $byElement)), 'the expression a single element is tested with decides the same');
+        sort($ids);
+        sort($matched);
+        $this->assertSame($ids, $matched);
+    }
+
+    // D1: an argument outside the subset, a state inside :not() and an invalid argument of :not() keep the selector unsupported.
+    public function test_argument_lists_outside_the_subset_are_null(): void
+    {
+        $parser = new CssParser;
+
+        foreach ([':is(.a:has(b)) p', '.a:is(h2 + p)', ':where(.a ~ .b)', ':is(li:nth-child(2), .a)', ':not(.a, :focus-visible)', ':not(:is(:hover))', ':not(.a, :not(:visited))',
+            ':not()', ':not(.a,)', ':not(.a, ::before)', ':is(.a > )', ':is(> .a)', ':is(.a', ':is(.a)b', ':is(.\\32 xl .y)', ':matches(.a)', '.a > '] as $selector) {
+            $this->assertNull($parser->simpleSelectorToXpath($selector), $selector);
+            $this->assertNull($parser->matchExpression($selector), $selector);
+        }
+    }
+
+    /** @return array<string, array{0: string, 1: string}> D1: a selector at a bound of the argument lists and the same one beyond it */
+    public static function argumentListBounds(): array
+    {
+        $list = fn (int $count, string $prefix = '.a'): string => ':is('.implode(',', array_map(fn (int $i): string => $prefix.$i, range(1, $count))).')';
+        $nested = fn (int $levels): string => str_repeat(':is(', $levels).'.a'.str_repeat(')', $levels);
+        $descendants = fn (int $count): string => ':is(.a'.str_repeat(' .a', $count).')';
+
+        return [
+            'arguments of a list' => [$list(16), $list(17)],
+            'arguments of a selector' => [str_repeat($list(16), 4), str_repeat($list(16), 4).':is(.b)'],
+            'nested lists' => [$nested(4), $nested(5)],
+            'descendant combinators in one argument' => [$descendants(4), $descendants(5)],
+            'descendant combinators in several arguments' => [':is(.a *, .b *):not(.c *, .d *)', ':is(.a *, .b *):not(.c *, .d *, .e *)'],
+            'simple selectors tested on every ancestor' => [$list(6).' p', $list(7).' p'],
+            'types tested on every ancestor cost a third' => [$list(16, 'x-').' p', ':is(.b.c, '.substr($list(13, 'x-'), 4).' p'],
+            'simple selectors tested on every ancestor, in the lists' => [':is(.a.b.c *, .d.e.f *)', ':is(.a.b.c *, .d.e.f.g *)'],
+            'simple selectors' => [':is(.a'.str_repeat('.b', 127).')', ':is(.a'.str_repeat('.b', 128).')'],
+            'empty lists count as an argument each' => ['p'.str_repeat(':where()', 64), 'p'.str_repeat(':where()', 65)],
+            'bytes of a list' => [':is(.a'.str_repeat(' ', 4094).')', ':is(.a'.str_repeat(' ', 4095).')'],
+            'walks inside a walk' => ['.c:where(.dark, .dark *) p', '.c:where(.dark > *, .dark *) p'],
+            'a negated walk inside a walk' => ['p:not(.dark *)', '.c:not(.dark *) p'],
+        ];
+    }
+
+    #[DataProvider('argumentListBounds')]
+    public function test_argument_lists_are_bounded(string $within, string $beyond): void
+    {
+        $parser = new CssParser;
+
+        $this->assertNotNull($parser->simpleSelectorToXpath($within));
+        $this->assertNull($parser->simpleSelectorToXpath($beyond));
+    }
+
+    // Selectors without a list keep no bound: a chain of :not(<compound>) and any number of combinators, as before.
+    public function test_selectors_without_argument_lists_are_not_bounded(): void
+    {
+        $parser = new CssParser;
+
+        $this->assertNotNull($parser->simpleSelectorToXpath('p'.str_repeat(':not(.a)', 300)));
+        $this->assertNotNull($parser->simpleSelectorToXpath(str_repeat('.a.b.c.d ', 20).'p'));
+    }
+
+    // D2: a :where() rule loses to an earlier type selector (Tailwind's preflight, the typography plugin), an :is() rule wins.
+    public function test_argument_lists_take_part_in_the_cascade_with_their_specificity(): void
+    {
+        $body = '<div class="b"><p id="t" class="a">x</p></div>';
+
+        $this->assertSame('#aa0000', $this->colors('p{color:#a00} :where(#t){color:#0a0}', $body)[0]);
+        $this->assertSame('#aa0000', $this->colors('p.a{color:#a00} .a:where(.b, .b *){color:#0a0}', $body)[0], '(0,1,1) beats (0,1,0)');
+        $this->assertSame('#00aa00', $this->colors('.a{color:#a00} .a:where(.b, .b *){color:#0a0}', $body)[0], 'the later of two (0,1,0)');
+        $this->assertSame('#00aa00', $this->colors('.b :is(p, #none){color:#0a0} p.a.a{color:#a00}', $body)[0], 'the heaviest argument counts, whichever matched');
+        $this->assertSame(['colour'], $this->uncertaintyOf('p{color:#a00} .a:where(#none, .b *):nth-child(1){color:#0a0}', $body), 'a maybe rule of (0,2,0)');
+        $this->assertSame([], $this->uncertaintyOf('p{color:#a00} :where(.a:nth-child(1)){color:#0a0}', $body), 'a maybe rule of (0,0,0) cannot win');
+    }
+
+    // daisyUI 5 declares its default theme on `:where(:root)`: every element inherits it, and a theme attribute wins.
+    public function test_custom_properties_on_a_where_root_rule_are_inherited(): void
+    {
+        $css = ':where(:root),[data-theme=light]{--fg:#999} [data-theme=dark]{--fg:#111} p{color:var(--fg)}';
+
+        $this->assertSame(['#999999', '#ffffff', false], $this->colors($css, '<div><p id="t">x</p></div>'));
+        $this->assertSame(['#111111', '#ffffff', false], $this->colors($css, '<div data-theme="dark"><p id="t">x</p></div>'));
+        $this->assertSame(['#999999', '#ffffff', false], $this->colors(':where(*, ::before, ::after){--fg:#999} p{color:var(--fg)}', '<p id="t">x</p>'), 'a universal list is the universal selector');
+    }
+
+    // content-visibility:hidden is read from maybe rules only, so a rule with an argument list stays one, for the elements it matches.
+    public function test_hidden_content_visibility_behind_an_argument_list_stays_approximate(): void
+    {
+        $css = ':where(.x, .y) p{content-visibility:hidden}';
+
+        $this->assertSame(['limit'], $this->uncertaintyOf($css, '<div class="x"><p id="t">x</p></div>'));
+        $this->assertSame([], $this->uncertaintyOf($css, '<div class="x"><i>x</i></div><p id="t">x</p>'));
     }
 
     public function test_escaped_class_names_are_supported(): void
@@ -1778,7 +1954,8 @@ class CssParserTest extends TestCase
     {
         $body = '<div class="x"><p id="t">x</p><i class="q r"></i></div>';
         $this->assertSame(['colour'], $this->uncertaintyOf(':has(.q){color:#111}', $body));
-        $this->assertSame(['colour'], $this->uncertaintyOf(':is(.x > *){color:#111}', $body), 'Tailwind v4 *: variants');
+        $this->assertSame(['colour'], $this->uncertaintyOf(':is(.x > :nth-child(1)){color:#111}', $body), 'an argument that reduces to nothing');
+        $this->assertSame(['#111111', '#ffffff', false], $this->colors(':is(.x > *){color:#111}', $body), 'Tailwind v4 *: variants are evaluated');
         $this->assertSame([], $this->uncertaintyOf('#t{color:#999} :has(.q){color:#111} :has(.r){color:#222}', $body));
         $this->assertSame(['colour'], $this->uncertaintyOf('#t{color:#999} :has(.q){color:#111} :has(.r){color:#222 !important}', $body));
         $this->assertSame(['colour'], $this->uncertaintyOf(':has(.q){background:#111}', $body));
@@ -1846,9 +2023,11 @@ class CssParserTest extends TestCase
             'absent class' => ['.off:has(b) p', false],
             'absent id' => ['#nope:nth-child(1) p', false],
             'absent class anywhere in the chain' => ['.off > .on ~ p', false],
-            ':is() with one possible argument' => [':is(.off, .on) p', true],
-            ':is() with no possible argument' => [':is(.off, .gone .on) p', false],
-            ':where() nested' => [':where(:is(.off), .gone) p', false],
+            ':is() with one possible argument' => [':is(.off, .on) p:nth-child(2)', true],
+            ':is() with no possible argument' => [':is(.off, .gone .on) p:nth-child(2)', false],
+            ':where() nested' => [':where(:is(.off), .gone) p:nth-child(2)', false],
+            'an unsupported argument' => [':is(.on:has(b)) p', true],
+            'an evaluated list' => [':is(.off, .on) p', false],
             ':has() needs its argument' => ['.on:has(.off) p', false],
             ':not() never counts' => [':not(.off) p:nth-child(1)', true],
             ':has(:not()) never counts' => ['.on:has(:not(.off)) p', true],
@@ -1933,9 +2112,11 @@ class CssParserTest extends TestCase
         $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} .x:hover{--fg:#111} a:focus-visible{--fg:#222} :active{--fg:#333} .y:hover .z{--fg:#444} p{color:var(--fg)}', '<p id="t" class="x z">x</p>'), 'user-action states are not the base state');
         $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} *, ::before, ::after{--other:1} p::first-line{--fg:#111} p:after{--fg:#111} p{color:var(--fg)}', '<p id="t">x</p>'), 'pseudo-element rules never style the element itself');
         $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} .x:hover:nth-child(2){--fg:#111} .peer:hover ~ .peer-hover\\:x{--fg:#111} p{color:var(--fg)}', '<p id="t" class="x peer-hover:x">x</p>'), 'a state outside parentheses never matches at rest, whatever else is unsupported');
-        $this->assertSame(['#999999', '#ffffff', true], $this->colors(':root{--fg:#999} :is(.dark .dark\\:x){--fg:#111} p{color:var(--fg)}', '<div class="dark"><p id="t" class="dark:x">x</p></div>'), ':is() arguments reduce to their rightmost compound');
-        $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} :is(.dark .dark\\:x){--fg:#111} :is(:where(.dark) .dark\\:y, .z){--fg:#111} p{color:var(--fg)}', '<p id="t" class="dark">x</p>'), 'elements without the argument classes stay exact');
-        $this->assertSame(['#999999', '#ffffff', true], $this->colors(':root{--fg:#999} :is(:where(.dark) .dark\\:y, .z){--fg:#111} p{color:var(--fg)}', '<p id="t" class="z">x</p>'), 'the union of the arguments');
+        $this->assertSame(['#999999', '#ffffff', true], $this->colors(':root{--fg:#999} :is(.dark .dark\\:x):nth-child(1){--fg:#111} p{color:var(--fg)}', '<div class="dark"><p id="t" class="dark:x">x</p></div>'), ':is() arguments reduce to their rightmost compound');
+        $this->assertSame(['#111111', '#ffffff', false], $this->colors(':root{--fg:#999} :is(.dark .dark\\:x){--fg:#111} p{color:var(--fg)}', '<div class="dark"><p id="t" class="dark:x">x</p></div>'), 'Tailwind v3 dark: variants are evaluated');
+        $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} :is(.dark .dark\\:x):nth-child(1){--fg:#111} :is(:where(.dark) .dark\\:y, .z):nth-child(1){--fg:#111} p{color:var(--fg)}', '<p id="t" class="dark">x</p>'), 'elements without the argument classes stay exact');
+        $this->assertSame(['#999999', '#ffffff', true], $this->colors(':root{--fg:#999} :is(:where(.dark) .dark\\:y, .z):nth-child(1){--fg:#111} p{color:var(--fg)}', '<p id="t" class="z">x</p>'), 'the union of the arguments');
+        $this->assertSame(['#111111', '#ffffff', false], $this->colors(':root{--fg:#999} :is(:where(.dark) .dark\\:y, .z){--fg:#111} p{color:var(--fg)}', '<p id="t" class="z">x</p>'), 'one argument of an evaluated list matches');
         $this->assertSame(['#999999', '#ffffff', true], $this->colors(':root{--fg:#999} p:is(.a, :nth-child(2)){--fg:#111} p{color:var(--fg)}', '<p id="t">x</p>'), 'an argument that reduces to nothing leaves the rest of the compound');
         $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} p:is(.a, :nth-child(2)){--fg:#111} div{color:var(--fg)}', '<div id="t">x</div>'), 'whose type still applies');
         $this->assertSame(['#999999', '#ffffff', false], $this->colors(':root{--fg:#999} :is(.x:hover){--fg:#111} p{color:var(--fg)}', '<p id="t" class="x">x</p>'), 'an argument that needs a state never matches at rest');
@@ -2142,13 +2323,19 @@ class CssParserTest extends TestCase
         $this->assertNull($parser->matchExpression('p:not(#intro)')['bucket'], 'a negated id is not a bucket');
         $this->assertSame(['class', 'bg-[#fff]'], $parser->matchExpression('.dark .bg-\[\#fff\]')['bucket'], 'escapes are decoded');
         $this->assertSame(['class', 'title'], $parser->matchExpression('[data-x=".5"].title')['bucket']);
+        $this->assertSame(['class', 'dark:x'], $parser->matchExpression(':is(.dark .dark\:x)')['bucket'], 'the only argument');
+        $this->assertSame(['id', 'y'], $parser->matchExpression('p:is(.x:hover, a > #y)')['bucket'], 'the only argument that can match at rest');
+        $this->assertSame(['class', 'x'], $parser->matchExpression('.x:where(.dark, .dark *)')['bucket']);
+        $this->assertNull($parser->matchExpression(':is(.x, .y)')['bucket']);
+        $this->assertNull($parser->matchExpression('p:not(.x, .y)')['bucket']);
     }
 
     public function test_bucketed_rules_match_exactly_what_the_document_query_matches(): void
     {
         $selectors = ['.card .title', '.card > .title', 'section .card .title', 'main > section > .card', '#hero .title', 'div.card:first-child .title',
             '.card :not(.title).meta', 'ul > li.item', 'ul li.item.active', '.list .item:last-child', '[data-x] .title', ':root .title', 'body #hero',
-            'nav a[href="#top"]', 'a[href$=".pdf"]', 'a[href$=".pdf"].btn', 'p:not(#intro)', '.dark .bg-\[\#fff\]', '[data-x=".5"].title'];
+            'nav a[href="#top"]', 'a[href$=".pdf"]', 'a[href$=".pdf"].btn', 'p:not(#intro)', '.dark .bg-\[\#fff\]', '[data-x=".5"].title',
+            ':is(.card .title)', '.title:where(#hero, #hero *)', '.item:not(.active, .list > :last-child)', ':is(.card, .list) .item', ':where(main > section) .title:is(h2, h3)'];
         $body = '<main><section id="hero"><div class="card"><h2 class="title">A</h2><p class="meta">m</p></div><div class="card"><div><h3 class="title">B</h3></div></div></section>'
             .'<section><ul class="list"><li class="item">1</li><li class="item active">2</li></ul><div data-x><span class="title">C</span></div></section>'
             .'<nav><a href="#top">Top</a></nav><p id="intro">i</p><a href="/a.pdf">A</a><a class="btn" href="/b.pdf">B</a>'

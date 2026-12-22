@@ -350,6 +350,115 @@ class ContrastPerformanceTest extends TestCase
         $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('contrast took %.2f s', $elapsed));
     }
 
+    /** 200 levels: 197 nested `div.a.b` with 4 800 paragraphs in the innermost one; an element before them carries .q1 … .q70, so no rule is dropped as unable to match. */
+    private static function deepPage(string $css, string $paragraph = '<p class="c x">t</p>'): HtmlDocument
+    {
+        $carrier = '<i class="'.implode(' ', array_map(fn (int $i): string => "q$i", range(1, 70))).'"></i>';
+
+        return HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en"><head><title>Deep</title><style>'.$css.'</style></head><body>'.$carrier.str_repeat('<div class="a b">', 197)
+            .implode('', array_map(fn (int $i): string => sprintf($paragraph, $i % 2000), range(1, 4800))).str_repeat('</div>', 197).'</body></html>');
+    }
+
+    /** @return array<string, array{0: string, 1: int}> D1: a selector at a bound of the argument lists that walks as far as it can, and the elements it matches */
+    public static function argumentListsAtTheirBounds(): array
+    {
+        $arguments = fn (int $from, int $to): string => implode(',', array_map(fn (int $i): string => ".q$i", range($from, $to)));
+
+        return [
+            '64 arguments, 4 lists deep' => ['.x:is('.$arguments(1, 15).',:is('.$arguments(16, 30).',:is('.$arguments(31, 45).',:is('.$arguments(46, 61).'))))', 0],
+            '4 descendant combinators in one argument' => [':is(.q1 .a .a .a *)', 0],
+            '4 descendant combinators in 4 arguments' => [':is(.q1 *, .q2 *, .q3 *, .q4 *)', 0],
+            'the same negated' => ['.x:not(.q1 *, .q2 *, .q3 *, .q4 *)', 4800],
+            '6 classes on every ancestor' => [':is('.$arguments(1, 6).') .x', 0],
+            '16 types on every ancestor' => [':is('.implode(',', ['nav', 'main', 'aside', 'article', 'section', 'header', 'footer', 'form', 'ul', 'ol', 'dl', 'table', 'figure', 'details', 'fieldset', 'i']).') .x', 0],
+            'a chain of 6 parents on every ancestor' => [':is(.q1 > .a > .a > .a > .a > .a *)', 0],
+            'every bound at once' => [':is('.$arguments(1, 13).',.a.b.q1 *):is('.$arguments(17, 28).',.q2 *):not('.$arguments(33, 45).',.q3 *):not('.$arguments(49, 61).',.q4 *)', 0],
+            '128 simple selectors' => ['.x:is('.str_repeat('.c', 126).'.q1)', 0],
+            'a list closed under descendants on every ancestor' => ['.a:where(.q1, .q1 *) .x', 0],
+        ];
+    }
+
+    // D1: an XPath query cannot be interrupted, so one selector within the bounds must stay cheap on a deep document.
+    #[Group('performance')]
+    #[DataProvider('argumentListsAtTheirBounds')]
+    public function test_one_argument_list_at_a_bound_stays_in_budget(string $selector, int $matches): void
+    {
+        $parser = (new CssParser)->parse(self::deepPage($selector.'{color:#aaa}'));
+        $this->assertNotNull($parser->simpleSelectorToXpath($selector), 'within the bounds');
+
+        $start = microtime(true);
+        $parser->buildIndex();
+        $elapsed = microtime(true) - $start;
+
+        $this->assertCount($matches, (fn (): array => $this->index)->call($parser));
+        $this->assertLessThan(PerformanceBudget::seconds(2.5), $elapsed, sprintf('buildIndex() took %.2f s', $elapsed));
+    }
+
+    // D1: rules with a class bucket test only its elements, 2 000 of them on a deep document.
+    #[Group('performance')]
+    public function test_two_thousand_argument_list_rules_on_a_deep_document_stay_in_budget(): void
+    {
+        $css = implode('', array_map(fn (int $i): string => ".c$i:is(.q1 *, .a *, .b > p){color:#aaa}", range(0, 1999)));
+        $document = self::deepPage($css, '<p class="c%d">t</p>');
+        $parser = (new CssParser)->parse($document);
+
+        $start = microtime(true);
+        $parser->buildIndex();
+        $elapsed = microtime(true) - $start;
+
+        $this->assertFalse($parser->isTruncated());
+        $this->assertCount(4800, (fn (): array => $this->index)->call($parser), 'every paragraph has its rule');
+        $this->assertLessThan(PerformanceBudget::seconds(1.5), $elapsed, sprintf('buildIndex() took %.2f s', $elapsed));
+    }
+
+    // D1: without a bucket every rule asks for the whole document; the build stops at its deadline, at most one query late.
+    #[Group('performance')]
+    public function test_argument_list_rules_without_a_bucket_stop_at_the_deadline(): void
+    {
+        $css = implode('', array_map(fn (int $i): string => ':is(.q'.($i % 70 + 1).' *, .q2 *) p{color:#'.sprintf('%06x', $i).'}', range(1, 2000)));
+        $parser = (new CssParser)->parse(self::deepPage($css));
+
+        $start = microtime(true);
+        $parser->buildIndex(microtime(true) + 1.0);
+        $elapsed = microtime(true) - $start;
+
+        $this->assertTrue($parser->isTruncated());
+        $this->assertLessThan(1.0 + PerformanceBudget::seconds(1.5), $elapsed, sprintf('buildIndex() took %.2f s', $elapsed));
+    }
+
+    // `space-y-*`, `divide-*` and `:first-child` on a long flat list look at the nearest sibling only, not at all of them.
+    #[Group('performance')]
+    public function test_first_and_last_child_on_a_long_list_stay_in_budget(): void
+    {
+        $css = ':where(.space > :not(:last-child)){color:#aaa} li:first-child{color:#111} li:last-child{color:#111}';
+        $document = HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en"><head><title>List</title><style>'.$css.'</style></head><body><ul class="space">'.str_repeat('<li>x</li>', 5000).'</ul></body></html>');
+
+        $start = microtime(true);
+        $violations = (new ContrastAnalyzer(level: 'AA'))->analyze($document);
+        $elapsed = microtime(true) - $start;
+
+        $this->assertCount(1, $violations);
+        $this->assertSame([4998, []], [$violations[0]->meta['occurrences'], $violations[0]->tags]);
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('contrast took %.2f s', $elapsed));
+    }
+
+    // D2: one pass whatever the nesting: closed, unclosed and long lists (100–500 KB).
+    #[Group('performance')]
+    public function test_specificity_of_hostile_argument_lists_stays_in_budget(): void
+    {
+        $arguments = implode(',', array_map(fn (int $i): string => ".a$i b", range(1, 40000)));
+        $parser = new CssParser;
+
+        $start = microtime(true);
+        $this->assertSame([0, 1, 1], $parser->calculateSpecificity(str_repeat(':is(', 8).$arguments.str_repeat(')', 8)));
+        $this->assertSame([0, 40000, 40000], $parser->calculateSpecificity(str_repeat(':is(', 40).$arguments.str_repeat(')', 40)), 'flat beyond the nesting cap');
+        $this->assertSame([0, 1, 0], $parser->calculateSpecificity(str_repeat(':is(', 100000).'.a'));
+        $this->assertSame([0, 60000, 0], $parser->calculateSpecificity(str_repeat(':not(.a)', 60000)));
+        $elapsed = microtime(true) - $start;
+
+        $this->assertLessThan(PerformanceBudget::seconds(0.5), $elapsed, sprintf('took %.2f s', $elapsed));
+    }
+
     // C9: the attribute-value scan is one pass; unclosed brackets, nested quotes and long values do not backtrack.
     #[Group('performance')]
     public function test_specificity_of_hostile_attribute_selectors_stays_in_budget(): void

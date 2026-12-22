@@ -12,6 +12,10 @@ use Throwable;
  * Small CSS engine for static analysis: tokenizes stylesheets, resolves the cascade for a
  * supported selector subset, and computes text/background colours and font metrics.
  *
+ * The subset (simpleSelectorToXpath()): type, *, .class, #id, attribute selectors, :root, :link, :first-child, :last-child,
+ * :is(), :where() and :not() with lists of such selectors, joined by descendant and child combinators. A rule behind any
+ * other selector (`+`, `~`, :has(), :nth-child(), a list beyond the MAX_LIST_* bounds) is a maybe rule.
+ *
  * A rule is an array{selector: string, properties: array<string, array{value: string, important: bool}>,
  * specificity: array{0: int, 1: int, 2: int}, order: int, layer: int, sheet: int, conditional: bool, condition: 'preference'|'viewport'|null, maybe: bool}.
  * `layer`: the rank of its cascade layer (CSS Cascade 5), PHP_INT_MAX for an unlayered rule (see cascadeWeight()).
@@ -69,6 +73,37 @@ class CssParser
     /** Nesting levels of :is(), :where() and :has() argument lists cannotMatch() looks into; deeper ones may match. */
     private const MAX_MATCH_NESTING = 8;
 
+    /** Argument lists (:is(), :where(), :not()) nested in each other that are evaluated; a selector beyond one of the list bounds is unsupported. */
+    private const MAX_LIST_NESTING = 4;
+
+    /** Arguments of one evaluated list. */
+    private const MAX_LIST_ARGUMENTS = 16;
+
+    /** Arguments of all lists of a selector. A lone :not(<compound>) is a simple selector, not a list. */
+    private const MAX_SELECTOR_ARGUMENTS = 64;
+
+    /** Longest argument list that is read. */
+    private const MAX_LIST_BYTES = 4096;
+
+    /** Descendant combinators inside the lists of a selector: each one walks up the ancestors of every candidate. */
+    private const MAX_LIST_DESCENDANTS = 4;
+
+    /** What testing a class, id, attribute or pseudo-class costs in comparison with a type (1), for the two bounds below. */
+    private const SIMPLE_SELECTOR_WEIGHT = 3;
+
+    /**
+     * Weight of what is tested on every ancestor of a candidate, in a selector with lists: the heaviest walked part of
+     * each complex selector, summed (6 classes or 18 types). With MAX_LIST_DESCENDANTS it bounds one uninterruptible XPath
+     * query: a class costs about 0.2 s with 5 000 elements 200 levels deep.
+     */
+    private const MAX_WALKED_WEIGHT = 18;
+
+    /** Weight of all simple selectors of a selector with lists, each tested once per candidate (128 classes: about 0.6 s with 5 000 candidates). */
+    private const MAX_LIST_WEIGHT = 384;
+
+    /** What a selector uses of the list bounds (compounds()); `lists`: whether it has an argument list, else none applies. */
+    private const NO_LISTS = ['lists' => false, 'arguments' => 0, 'descendants' => 0, 'walked' => 0, 'weight' => 0];
+
     /** Distinct class names, ids and attribute names documentTokens() keeps; beyond it every selector may match. */
     private const MAX_DOCUMENT_TOKENS = 100000;
 
@@ -89,6 +124,15 @@ class CssParser
 
     /** User-action pseudo-classes: a selector that needs one outside parentheses never matches the base state that is measured. */
     private const USER_ACTION_STATE = '/:(?:hover|focus-visible|focus-within|focus|active|visited)(?![\w-])/Ai';
+
+    /** Functional pseudo-classes that count by their arguments in calculateSpecificity(). */
+    private const SPECIFICITY_LISTS = ['is', 'where', 'not', 'has'];
+
+    /** What calculateSpecificity() reads of a selector without attribute values and escapes: simple selectors, functions up to their `(`, `(`, `)` and `,`. */
+    private const SPECIFICITY_TOKEN = '/[#.][\w\x80-\xFF-]+|\[\]|(?:::?[\w-]+)?\(|::?[\w-]+|(?:[\w-]+\|)?[a-zA-Z][\w\x80-\xFF-]*|[),]/';
+
+    /** Pseudo-elements, the four with a legacy single colon included. */
+    private const PSEUDO_ELEMENT = '/::|:(?:before|after|first-line|first-letter)(?![\w-])/Ai';
 
     /** Functional pseudo-classes whose selector-list arguments a maybe rule's reduction looks into. */
     private const MATCHES_ANY = ['is', 'where', 'matches', '-webkit-any', '-moz-any'];
@@ -679,8 +723,11 @@ class CssParser
                     break;
                 }
 
-                if ($this->simpleSelectorToXpath($rule['selector']) === null && ! $this->cannotMatch($rule['selector'])) {
-                    $this->indexMaybeRule($position, $rule, false, $tokens, $keys);
+                $expression = $this->simpleSelectorToXpath($rule['selector']);
+
+                // Behind an argument list it stays a maybe rule: one that covers exactly the elements it matches.
+                if (($expression === null || str_contains($rule['selector'], '(')) && ! $this->cannotMatch($rule['selector'])) {
+                    $this->indexMaybeRule($position, $rule, false, $tokens, $keys, $expression);
                 }
 
                 continue;
@@ -719,6 +766,10 @@ class CssParser
                 }
 
                 continue;
+            }
+
+            if (str_contains($rule['selector'], '(') && $this->cannotMatch($rule['selector'])) {
+                continue; // `:where(.dark, .dark *)` on a page without .dark: nothing to look for
             }
 
             if ($custom && $expression === '//*') {
@@ -1502,23 +1553,77 @@ class CssParser
         return $this->parseProperties($element->getAttribute('style'));
     }
 
-    /** Specificity as [ids, classes/attributes/pseudo-classes, types/pseudo-elements]. */
+    /**
+     * Specificity as [ids, classes/attributes/pseudo-classes, types/pseudo-elements]: :where() counts nothing; :is(),
+     * :not() and :has() count their heaviest argument and nothing for themselves; a type inside other parentheses
+     * (`:nth-child(odd)`) is none. One pass: parentheses nested deeper than MAX_MATCH_NESTING count flat.
+     *
+     * @return array{0: int, 1: int, 2: int}
+     */
     public function calculateSpecificity(string $selector): array
     {
         $selector = $this->withoutAttributeValues($selector);
         $selector = preg_replace('/\\\\./', 'x', $selector) ?? $selector;
-        $selector = preg_replace('/:(?:not|is|where|has)\(/i', ' ', $selector) ?? $selector;
-        $selector = str_replace(')', ' ', $selector);
+        $position = $deeper = 0;
+        $open = [['', [0, 0, 0], [0, 0, 0]]]; // the parentheses around $position: function, counts of the argument, heaviest argument before it
 
-        $ids = preg_match_all('/#[\w-]+/', $selector);
-        $pseudoElements = preg_match_all('/::[\w-]+/', $selector);
-        $selector = preg_replace('/::[\w-]+/', ' ', $selector) ?? $selector;
-        $classes = preg_match_all('/\.[\w-]+/', $selector) + preg_match_all('/\[[^\]]*\]/', $selector) + preg_match_all('/:[\w-]+/', $selector);
+        while (true) {
+            $level = array_key_last($open);
 
-        $stripped = preg_replace(['/#[\w-]+/', '/\.[\w-]+/', '/\[[^\]]*\]/', '/:[\w-]+(\([^)]*\))?/'], ' ', $selector) ?? $selector;
-        $types = preg_match_all('/(?:^|[\s>+~])([a-zA-Z][\w-]*)/', $stripped);
+            if (preg_match(self::SPECIFICITY_TOKEN, $selector, $m, PREG_OFFSET_CAPTURE, $position) === 1) {
+                [$token, $offset] = $m[0];
+                $position = $offset + strlen($token);
+            } elseif ($level > 0) {
+                [$token, $deeper] = [')', 0]; // the end of the selector closes what is open
+            } else {
+                return $open[0][1];
+            }
 
-        return [$ids, $classes, $types + $pseudoElements];
+            [$function, $argument, $heaviest] = $open[$level];
+            $isList = in_array($function, self::SPECIFICITY_LISTS, true);
+
+            if ($token === ')') {
+                if ($deeper > 0) {
+                    $deeper--;
+                } elseif ($level > 0) {
+                    array_pop($open);
+
+                    foreach ($isList ? max($argument, $heaviest) : [$argument[0], $argument[1], 0] as $index => $count) {
+                        $open[$level - 1][1][$index] += $function === 'where' ? 0 : $count;
+                    }
+                }
+
+                continue;
+            }
+
+            if ($token === ',') {
+                if ($isList && $deeper === 0) {
+                    $open[$level] = [$function, [0, 0, 0], max($argument, $heaviest)];
+                }
+
+                continue;
+            }
+
+            $called = str_ends_with($token, '(') ? strtolower(rtrim(ltrim($token, ':'), '(')) : null;
+
+            if ($called !== '' && ! in_array($called, self::SPECIFICITY_LISTS, true)) {
+                $open[$level][1][match (true) {
+                    $token[0] === '#' => 0,
+                    $token[0] === '.' || $token[0] === '[' || ($token[0] === ':' && $token[1] !== ':') => 1,
+                    default => 2,
+                }]++;
+            }
+
+            if ($function === 'is' && preg_match(self::PSEUDO_ELEMENT, $token) === 1) {
+                $open[$level][1][0] = PHP_INT_MIN; // invalid in :is(), a browser drops the argument: it never is the heaviest
+            }
+
+            if ($called !== null && $level < self::MAX_MATCH_NESTING) {
+                $open[] = [$called, [0, 0, 0], [0, 0, 0]];
+            } elseif ($called !== null) {
+                $deeper++;
+            }
+        }
     }
 
     /** Every attribute selector [...] reduced to an empty `[]` (quotes and escapes respected, an unclosed one runs to the end), so its value cannot count as an id or class. Linear. */
@@ -1552,34 +1657,43 @@ class CssParser
     /**
      * Convert a selector of the supported subset to an absolute XPath, or null when any part is unsupported.
      * Supported: type, *, .class, #id, [attr], [attr=|~=|^=|$=|*=||=value], :root, :link, :first-child,
-     * :last-child, :not(<compound>), descendant and child combinators.
+     * :last-child, :is(), :where() and :not() with a list of selectors of this subset (argumentList(), within the
+     * MAX_LIST_* bounds), descendant and child combinators.
      */
     public function simpleSelectorToXpath(string $selector): ?string
     {
-        $compounds = $this->compounds($selector);
+        $usage = self::NO_LISTS;
+        $compounds = $this->compounds($selector, 0, $usage);
 
         if ($compounds === null) {
             return null;
         }
 
+        if ($usage['lists']) {
+            // Read from the subject upwards: `//a//b` collects every b once per a above it, quadratic on a deep document.
+            $subject = $this->subjectConditions($compounds, 0, $usage);
+
+            return $subject === null || ! $this->withinListBounds($usage) ? null : '//'.$this->compoundXpath($subject);
+        }
+
         $xpath = '';
 
         foreach ($compounds as $compound) {
-            $xpath .= ($compound['combinator'] === '>' ? '/' : '//').$compound['xpath'];
+            $xpath .= ($compound['combinator'] === '>' ? '/' : '//').$this->compoundXpath($compound);
         }
 
         return $xpath;
     }
 
     /**
-     * The compounds of a supported selector, left to right; `combinator` joins a compound to the previous one
-     * ('' for the first, ' ' descendant, '>' child). Null when any part is unsupported.
+     * The compounds of a supported selector (compoundAt()), left to right; `combinator` joins a compound to the previous
+     * one ('' for the first, ' ' descendant, '>' child). Null when any part is unsupported. $nesting is the number of
+     * argument lists around the selector, $usage what the whole selector uses of the list bounds so far.
      *
-     * `tokens` holds the first id and the first class of the compound itself (not inside [...] or :not(...)).
-     *
-     * @return list<array{combinator: string, xpath: string, tokens: array{id?: string, class?: string}}>|null
+     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @return non-empty-list<array{combinator: string, name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}>|null
      */
-    private function compounds(string $selector): ?array
+    private function compounds(string $selector, int $nesting, array &$usage): ?array
     {
         $selector = trim($selector);
 
@@ -1592,19 +1706,18 @@ class CssParser
         $length = strlen($selector);
         $combinator = '';
 
-        while ($position < $length) {
-            $tokens = [];
-            $compound = $this->compoundToXpath($selector, $position, $tokens);
+        while (true) {
+            $compound = $this->compoundAt($selector, $position, $nesting, $usage);
 
             if ($compound === null) {
-                return null;
+                return null; // also after a trailing combinator
             }
 
-            $compounds[] = ['combinator' => $combinator, 'xpath' => $compound, 'tokens' => $tokens];
+            $compounds[] = ['combinator' => $combinator, ...$compound];
             $whitespace = $this->skipWhitespace($selector, $position);
 
             if ($position >= $length) {
-                break;
+                return $compounds;
             }
 
             if ($selector[$position] === '>') {
@@ -1617,8 +1730,124 @@ class CssParser
                 return null;
             }
         }
+    }
 
-        return $compounds;
+    /**
+     * What the subject of a complex selector must fulfil, as one compound: its own conditions plus those on its parents
+     * (`tests`: up to the first descendant combinator) and on its ancestors (`walks`). A descendant combinator goes to the
+     * nearest ancestor that passes the tests of its compound and the parents joined to it: whatever is required further up
+     * lies above that one too if it lies above any. So each combinator is one walk and the walks never nest. A walk of an
+     * ancestor's own lists is checked there once, which is only the same when it is `closed`; otherwise the selector is
+     * unsupported (null).
+     *
+     * @param  non-empty-list<array{combinator: string, name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}>  $compounds
+     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @return array{name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}|null
+     */
+    private function subjectConditions(array $compounds, int $nesting, array &$usage): ?array
+    {
+        $groups = [[]]; // compounds joined by child combinators, from the subject upwards
+
+        foreach (array_reverse($compounds) as $compound) {
+            $groups[array_key_last($groups)][] = $compound;
+
+            if ($compound['combinator'] === ' ') {
+                $groups[] = [];
+            }
+        }
+
+        $steps = [];
+        $decisive = $heaviest = 0; // steps up to the last one that decides something
+        $closed = true;
+
+        foreach ($groups as $index => $group) {
+            if ($index > 0) {
+                $steps[] = 'ancestor::'.$this->groupXpath($group).'[1]';
+                $decisive = count($steps);
+                $heaviest = max($heaviest, $this->groupWeight($group));
+            }
+
+            foreach ($group as $level => $compound) {
+                if ($level > 0) {
+                    $steps[] = 'parent::*';
+                }
+
+                $closed = $closed && $compound['closed'];
+
+                if ($compound['walks'] !== [] && $index + $level > 0) {
+                    if ($index > 0 && ! $compound['closed']) {
+                        return null;
+                    }
+
+                    $steps[] = 'self::*['.implode(' and ', $compound['walks']).']';
+                    $decisive = count($steps);
+                }
+            }
+        }
+
+        $usage['walked'] += $heaviest;
+        $usage['descendants'] += $nesting > 0 ? count($groups) - 1 : 0;
+        $subject = $groups[0][0];
+        $parents = array_slice($groups[0], 1);
+
+        return [
+            'name' => $subject['name'],
+            'tests' => $parents === [] ? $subject['tests'] : [...$subject['tests'], 'parent::'.$this->groupXpath($parents)],
+            'walks' => $decisive === 0 ? $subject['walks'] : [...$subject['walks'], implode('/', array_slice($steps, 0, $decisive))],
+            'closed' => $closed,
+            'weight' => $this->groupWeight($groups[0]),
+            'tokens' => $subject['tokens'],
+        ];
+    }
+
+    /**
+     * A compound with the parents joined to it by child combinators (nearest first) as an XPath node test with the
+     * `tests` of each.
+     *
+     * @param  list<array{name: string, tests: list<string>}>  $group
+     */
+    private function groupXpath(array $group): string
+    {
+        $xpath = '';
+        $last = array_key_last($group);
+
+        foreach ($group as $level => $compound) {
+            $tests = implode(' and ', $compound['tests']);
+            $xpath .= $compound['name'];
+
+            if ($level !== $last) {
+                $xpath .= '['.($tests === '' ? '' : $tests.' and ').'parent::';
+            } elseif ($tests !== '') {
+                $xpath .= '['.$tests.']';
+            }
+        }
+
+        return $xpath.str_repeat(']', count($group) - 1);
+    }
+
+    /**
+     * The weight of one test of the group, at least one per compound.
+     *
+     * @param  list<array{weight: int}>  $group
+     */
+    private function groupWeight(array $group): int
+    {
+        return array_sum(array_map(fn (array $compound): int => max(1, $compound['weight']), $group));
+    }
+
+    /** @param  array{name: string, tests: list<string>, walks: list<string>}  $compound */
+    private function compoundXpath(array $compound): string
+    {
+        $conditions = [...$compound['tests'], ...$compound['walks']]; // the walks last: they cost the most
+
+        return $compound['name'].($conditions === [] ? '' : '['.implode(' and ', $conditions).']');
+    }
+
+    /** @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage */
+    private function withinListBounds(array $usage): bool
+    {
+        return ! $usage['lists'] || ($usage['arguments'] <= self::MAX_SELECTOR_ARGUMENTS && $usage['descendants'] <= self::MAX_LIST_DESCENDANTS
+            && $usage['walked'] <= self::MAX_WALKED_WEIGHT && $usage['weight'] <= self::MAX_LIST_WEIGHT);
     }
 
     /** @return array<string, array{value: string, important: bool}> cascaded declarations of the element itself */
@@ -3149,34 +3378,29 @@ class CssParser
 
     /**
      * A selector of the supported subset as an expression evaluated with the candidate element as context node
-     * (`self::c[ancestor::b[parent::a]]` for `a > b c`), plus the bucket of its rightmost compound: its first id,
-     * else its first class, else null.
+     * (`self::c[ancestor::b[parent::a][1]]` for `a > b c`, see subjectConditions()), plus the bucket of its rightmost
+     * compound: its first id, else its first class, else null. A list with one argument that can match at rest lends its
+     * compound the argument's bucket.
      *
      * @return array{expression: string, bucket: array{0: 'class'|'id', 1: string}|null}|null
      */
     public function matchExpression(string $selector): ?array
     {
-        $compounds = $this->compounds($selector);
+        $usage = self::NO_LISTS;
+        $compounds = $this->compounds($selector, 0, $usage);
+        $subject = $compounds === null ? null : $this->subjectConditions($compounds, 0, $usage);
 
-        if ($compounds === null) {
+        if ($subject === null || ! $this->withinListBounds($usage)) {
             return null;
         }
 
-        $last = array_pop($compounds);
-        $inner = '';
-
-        foreach ($compounds as $index => $compound) {
-            $axis = (($compounds[$index + 1] ?? $last)['combinator'] === '>') ? 'parent' : 'ancestor';
-            $inner = $axis.'::'.$compound['xpath'].($inner === '' ? '' : '['.$inner.']');
-        }
-
         $bucket = match (true) {
-            isset($last['tokens']['id']) => ['id', $last['tokens']['id']],
-            isset($last['tokens']['class']) => ['class', $last['tokens']['class']],
+            isset($subject['tokens']['id']) => ['id', $subject['tokens']['id']],
+            isset($subject['tokens']['class']) => ['class', $subject['tokens']['class']],
             default => null,
         };
 
-        return ['expression' => 'self::'.$last['xpath'].($inner === '' ? '' : '['.$inner.']'), 'bucket' => $bucket];
+        return ['expression' => 'self::'.$this->compoundXpath($subject), 'bucket' => $bucket];
     }
 
     /**
@@ -4132,7 +4356,14 @@ class CssParser
     /** Whether the selector needs a user-action state outside parentheses and brackets (it never matches at rest). */
     private function hasUserActionState(string $selector): bool
     {
+        return $this->hasPseudo($selector, self::USER_ACTION_STATE);
+    }
+
+    /** Whether a pseudo-class or pseudo-element matching $pattern stands outside strings, escapes and (unless $nested) parentheses and brackets. */
+    private function hasPseudo(string $selector, string $pattern, bool $nested = false): bool
+    {
         $depth = 0;
+        $quote = null;
         $length = strlen($selector);
 
         for ($i = 0; $i < $length; $i++) {
@@ -4140,11 +4371,15 @@ class CssParser
 
             if ($char === '\\') {
                 $i++;
+            } elseif ($quote !== null) {
+                $quote = $char === $quote ? null : $quote;
+            } elseif ($char === '"' || $char === "'") {
+                $quote = $char;
             } elseif ($char === '(' || $char === '[') {
                 $depth++;
             } elseif ($char === ')' || $char === ']') {
                 $depth = max(0, $depth - 1);
-            } elseif ($char === ':' && $depth === 0 && preg_match(self::USER_ACTION_STATE, $selector, $m, 0, $i) === 1) {
+            } elseif ($char === ':' && ($nested || $depth === 0) && preg_match($pattern, $selector, $m, 0, $i) === 1) {
                 return true;
             }
         }
@@ -4234,7 +4469,10 @@ class CssParser
             if ($arguments === null) {
                 $token = substr($compound, $begin, $position - $begin);
 
-                if ($this->simpleSelectorToXpath('*'.$token) !== null) { // supported: every alternative keeps it
+                $usage = self::NO_LISTS;
+
+                // Supported: every alternative keeps it. A :not() list is left out, as the compound might exceed the list bounds.
+                if ($this->compounds('*'.$token, self::MAX_LIST_NESTING, $usage) !== null) {
                     foreach (array_keys($alternatives) as $index) {
                         $alternatives[$index][1] .= $token;
                     }
@@ -5273,39 +5511,155 @@ class CssParser
         };
     }
 
-    /** @param  array{id?: string, class?: string}  $tokens  receives the compound's first id and first class (decoded) */
-    private function compoundToXpath(string $selector, int &$position, array &$tokens = []): ?string
+    /**
+     * The compound at $position as XPath: its node test, the conditions that need no ancestor beyond its parents (`tests`)
+     * and those of argument lists that walk up its ancestors (`walks`). `closed`: every walk that holds for an element
+     * holds for its descendants too. `weight`: of the simple selectors in the tests (SIMPLE_SELECTOR_WEIGHT). `tokens`: its first id and first
+     * class (decoded), not those inside [...] or :not(...). Null when a part is unsupported or there is no compound.
+     *
+     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @return array{name: string, tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}|null
+     */
+    private function compoundAt(string $selector, int &$position, int $nesting, array &$usage): ?array
     {
+        $start = $position;
         $length = strlen($selector);
-        $name = '*';
-        $predicates = [];
+        $compound = ['name' => '*', 'tests' => [], 'walks' => [], 'closed' => true, 'weight' => 0, 'tokens' => []];
 
         if ($position < $length && $selector[$position] === '*') {
             $position++;
         } elseif (preg_match('/[a-zA-Z][a-zA-Z0-9-]*/A', $selector, $m, 0, $position) === 1) {
-            $name = strtolower($m[0]);
+            $compound['name'] = strtolower($m[0]);
+            $compound['weight']++;
+            $usage['weight']++;
             $position += strlen($m[0]);
         }
 
         while ($position < $length && ! ctype_space($selector[$position]) && $selector[$position] !== '>') {
-            $predicate = $this->simplePredicate($selector, $position, $tokens);
+            $weight = self::SIMPLE_SELECTOR_WEIGHT;
+            $predicate = $this->simplePredicate($selector, $position, $compound['tokens'], $weight);
 
-            if ($predicate === null) {
+            if ($predicate !== null) {
+                $compound['tests'][] = $predicate;
+                $compound['weight'] += $weight;
+                $usage['weight'] += $weight;
+
+                continue;
+            }
+
+            $list = $this->argumentList($selector, $position, $nesting, $usage);
+
+            if ($list === null) {
                 return null;
             }
 
-            $predicates[] = $predicate;
+            array_push($compound['tests'], ...$list['tests']);
+            array_push($compound['walks'], ...$list['walks']);
+            $compound['closed'] = $compound['closed'] && $list['closed'];
+            $compound['weight'] += $list['weight'];
+            $compound['tokens'] += $list['tokens'];
         }
 
-        if ($name === '*' && $predicates === [] && ($position === 0 || $selector[$position - 1] !== '*')) {
+        return $position === $start ? null : $compound;
+    }
+
+    /**
+     * The :is(), :where() or :not() list at $position as conditions of its compound (see compoundAt()). The element must
+     * match one argument (none for :not()), each a complex selector of the supported subset. An argument that names a
+     * pseudo-element or needs a user-action state matches nothing at rest and is left out; without any argument left the
+     * list matches nothing. Null (unsupported) for any other argument, beyond the MAX_LIST_* bounds, and for :not() with
+     * a user-action state anywhere (`a:not(:visited)` is not decided at rest) or an argument that makes the whole
+     * selector invalid (:not() is not forgiving).
+     *
+     * @param  array{lists: bool, arguments: int, descendants: int, walked: int, weight: int}  $usage
+     * @return array{tests: list<string>, walks: list<string>, closed: bool, weight: int, tokens: array{id?: string, class?: string}}|null
+     */
+    private function argumentList(string $selector, int &$position, int $nesting, array &$usage): ?array
+    {
+        if ($nesting >= self::MAX_LIST_NESTING || preg_match('/:(is|where|not)\(/Ai', $selector, $m, 0, $position) !== 1) {
             return null;
         }
 
-        return $name.($predicates === [] ? '' : '['.implode(' and ', $predicates).']');
+        $list = '('.substr($selector, $position + strlen($m[0]), self::MAX_LIST_BYTES + 1);
+        $close = self::closingParenthesis($list, 0, true);
+        $list = substr($list, 1, ($close ?? 1) - 1);
+
+        if ($close === null || preg_match('/\\\\[0-9a-fA-F]/', $list) === 1) {
+            return null; // unclosed, too long, or a hex escape, which unescape() does not decode
+        }
+
+        $negated = strtolower($m[1]) === 'not';
+        $arguments = $this->splitTopLevel($list, ',', false, self::MAX_LIST_ARGUMENTS);
+        $usage['lists'] = true;
+        $usage['arguments'] += max(1, count($arguments));
+
+        if (count($arguments) > self::MAX_LIST_ARGUMENTS || $usage['arguments'] > self::MAX_SELECTOR_ARGUMENTS
+            || ($negated && ($arguments === [] || preg_match('/(?:^|,)\s*+(?:,|$)/D', $list) === 1 || $this->hasPseudo($list, self::USER_ACTION_STATE, true)))) {
+            return null;
+        }
+
+        $alternatives = [];
+
+        foreach ($arguments as $argument) {
+            $pseudoElement = $this->hasPseudo($argument, self::PSEUDO_ELEMENT);
+
+            if ($pseudoElement && $negated) {
+                return null;
+            }
+
+            if ($pseudoElement || $this->hasUserActionState($argument)) {
+                continue;
+            }
+
+            $compounds = $this->compounds($argument, $nesting + 1, $usage);
+            $subject = $compounds === null ? null : $this->subjectConditions($compounds, $nesting + 1, $usage);
+
+            if ($subject === null) {
+                return null;
+            }
+
+            if ($subject['name'] !== '*') {
+                array_unshift($subject['tests'], 'self::'.$subject['name']);
+            }
+
+            $alternatives[$argument] = $subject;
+        }
+
+        $position += strlen($m[0]) + $close;
+
+        if ($alternatives === []) {
+            return ['tests' => ['false()'], 'walks' => [], 'closed' => true, 'weight' => 1, 'tokens' => []];
+        }
+
+        if (! $negated && count($alternatives) === 1) {
+            return reset($alternatives); // no alternative: its conditions are the compound's own
+        }
+
+        $conditions = [];
+        $walking = false;
+        $closed = ! $negated;
+
+        foreach ($alternatives as $argument => $subject) {
+            $conditions[] = implode(' and ', [...$subject['tests'], ...$subject['walks']]) ?: 'true()';
+            $walking = $walking || $subject['walks'] !== [];
+            // `.dark *` holds for everything below a match; `.dark` does so only together with it: `:where(.dark, .dark *)`.
+            $closed = $closed && ($subject['tests'] === [] ? $subject['closed'] : isset($alternatives[$argument.' *']));
+        }
+
+        $condition = ($negated ? 'not(' : '(').implode(' or ', $conditions).')';
+
+        return $walking
+            ? ['tests' => [], 'walks' => [$condition], 'closed' => $closed, 'weight' => 0, 'tokens' => []]
+            : ['tests' => [$condition], 'walks' => [], 'closed' => true, 'weight' => array_sum(array_column($alternatives, 'weight')), 'tokens' => []];
     }
 
-    /** @param  array{id?: string, class?: string}  $tokens */
-    private function simplePredicate(string $selector, int &$position, array &$tokens = []): ?string
+    /**
+     * The simple selector at $position as an XPath condition, null when it is unsupported or a list (argumentList()).
+     *
+     * @param  array{id?: string, class?: string}  $tokens  receives the compound's first id and first class (decoded)
+     * @param  int  $weight  receives the weight of a :not(<compound>)
+     */
+    private function simplePredicate(string $selector, int &$position, array &$tokens, int &$weight): ?string
     {
         $char = $selector[$position];
         $ident = self::IDENTIFIER;
@@ -5346,23 +5700,25 @@ class CssParser
             return match (strtolower($m[1])) {
                 'root' => 'not(parent::*)',
                 'link' => '(local-name()="a" or local-name()="area") and @href',
-                'first-child' => 'not(preceding-sibling::*)',
-                'last-child' => 'not(following-sibling::*)',
+                // The nearest sibling is enough; all of them are quadratic to collect in a long list.
+                'first-child' => 'not(preceding-sibling::*[1])',
+                'last-child' => 'not(following-sibling::*[1])',
             };
         }
 
         if (preg_match('/:not\(\s*([^()]*?)\s*\)/Ai', $selector, $m, 0, $position) === 1) {
-            $inner = $m[1];
             $innerPosition = 0;
-            $compound = $this->compoundToXpath($inner, $innerPosition);
+            $usage = self::NO_LISTS;
+            $compound = $this->compoundAt($m[1], $innerPosition, self::MAX_LIST_NESTING, $usage);
 
-            if ($compound === null || $innerPosition !== strlen($inner)) {
+            if ($compound === null || $innerPosition !== strlen($m[1])) {
                 return null;
             }
 
             $position += strlen($m[0]);
+            $weight = max(1, $compound['weight']);
 
-            return 'not(self::'.$compound.')';
+            return 'not(self::'.$this->compoundXpath($compound).')';
         }
 
         return null;

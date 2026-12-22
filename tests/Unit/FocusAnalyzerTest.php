@@ -97,6 +97,16 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         $this->assertSame(['selector' => '.focus\\:outline-none:focus'], $violation->params);
     }
 
+    // D1: a base selector with an argument list is evaluated element by element like any other.
+    public function test_resets_behind_an_argument_list_look_at_the_elements_they_match(): void
+    {
+        $this->assertHasViolation($this->analyze($this->styled(':is(a, .btn):focus { outline: none }')), 'focus.outline_removed', severity: Severity::Error);
+        $this->assertHasViolation($this->analyze($this->styled(':where(*):focus { outline: none }')), 'focus.outline_removed', severity: Severity::Error);
+        $this->assertSame([], $this->analyze($this->styled(':is(.btn, .tab):focus { outline: none }')), 'no element matches');
+        $this->assertSame([], $this->analyze($this->styled('a:focus { outline: none } :where(a, button):focus-visible { outline: 2px solid #005fcc }')), 'the list covers the link');
+        $this->assertHasViolation($this->analyze($this->styled('a:focus { outline: none } :where(.btn, button):focus-visible { outline: 2px solid #005fcc }')), 'focus.outline_removed', severity: Severity::Error);
+    }
+
     public function test_resets_for_selectors_that_match_nothing_are_ignored(): void
     {
         $this->assertSame([], $this->analyze($this->styled('.unused:focus { outline: none }')));

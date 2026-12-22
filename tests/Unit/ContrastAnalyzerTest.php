@@ -943,24 +943,74 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         }
     }
 
-    // C1, repro A: the dark variant (0,1,0 in a browser, later than text-gray-400) renders #d1d5dc on #030712, 13.67:1.
-    public function test_tailwind_v4_class_dark_mode_is_not_a_definite_error(): void
+    /** @return array{0: string, 1: list<string>} the contrast ratio of the page's first paragraph as measured and why it is uncertain */
+    private function measuredParagraph(string $html): array
     {
-        $violations = $this->analyze($this->tailwindDarkPage('gray-400', 'gray-300'));
+        $document = HtmlDocument::fromHtml($html);
+        $colors = $document->cssParser()->resolveColors($document->query('//p')[0]);
 
-        $this->assertUncertainVerdict($violations, false);
-        $violation = $this->assertHasViolation($violations, 'contrast.insufficient', severity: Severity::Warning);
-        $this->assertSame(['approximate'], $violation->tags);
-        $this->assertSame('2.60', $violation->params['ratio'], 'the estimate is the light theme');
+        return [number_format($colors['foreground']->contrastRatio($colors['background']), 2), $colors['uncertainty']];
     }
 
-    // C1: `text-gray-600 dark:text-gray-500` renders #6a7282 on #030712, 4.16:1; the light estimate passes at 7.56:1.
-    public function test_tailwind_v4_class_dark_mode_silent_pass_becomes_a_notice(): void
+    // C1, repro A: the dark variant (0,1,0, later than text-gray-400) renders #d1d5dc on #030712, 13.67:1.
+    public function test_tailwind_v4_class_dark_mode_is_measured(): void
+    {
+        $page = $this->tailwindDarkPage('gray-400', 'gray-300');
+
+        $this->assertSame(['13.67', []], $this->measuredParagraph($page));
+        $this->assertSame([], $this->analyze($page));
+    }
+
+    // C1: `text-gray-600 dark:text-gray-500` renders #6a7282 on #030712, 4.16:1.
+    public function test_tailwind_v4_class_dark_mode_with_low_contrast_is_a_definite_error(): void
     {
         $violations = $this->analyze($this->tailwindDarkPage('gray-600', 'gray-500'));
 
-        $this->assertUncertainVerdict($violations, true);
-        $this->assertHasViolation($violations, 'contrast.unverifiable', severity: Severity::Notice);
+        $violation = $this->assertHasViolation($violations, 'contrast.insufficient', element: 'p.text-gray-600.dark:text-gray-500', severity: Severity::Error);
+        $this->assertSame(['4.16', '#6a7282', '#030712', []], [$violation->params['ratio'], $violation->params['foreground'], $violation->params['background'], $violation->tags]);
+        $this->assertCount(1, $violations);
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: ?string}> D1: rows of contrast report C1 whose selector is an argument list: CSS, body and the ratio where a browser fails (null: it passes) */
+    public static function argumentListRows(): array
+    {
+        return [
+            'Tailwind v4 *:' => [self::TAILWIND_V4_THEME.'@layer utilities{.\*\:text-gray-400{:is(&>*){color:var(--color-gray-400)}}}', '<ul class="*:text-gray-400"><li>Item</li></ul>', '2.60'],
+            'typography :where()' => ['.prose :where(blockquote):not(:where([class~="not-prose"],[class~="not-prose"] *)){color:#9ca3af}', '<div class="prose"><blockquote>Quote</blockquote></div>', '2.54'],
+            'typography, not-prose' => ['.prose :where(blockquote):not(:where([class~="not-prose"],[class~="not-prose"] *)){color:#9ca3af}', '<div class="prose"><div class="not-prose"><blockquote>Quote</blockquote></div></div>', null],
+            ':is(.card,.panel) p' => [':is(.card,.panel) p{color:#fff} .card{background:#111}', '<div class="card"><p>Text</p></div>', null],
+            ':is(.card,.panel) p, on white' => [':is(.card,.panel) p{color:#fff} .card{background:#111}', '<div class="panel"><p>Text</p></div>', '1.00'],
+            ':where(.card) p' => [':where(.card) p{color:#fff} .card{background:#111}', '<div class="card"><p>Text</p></div>', null],
+            'a:not(.btn,.link) fails' => ['a:not(.btn,.link){color:#aaa}', '<p><a href="/x">Link</a></p>', '2.32'],
+            'a:not(.btn,.link) passes' => ['a{color:#aaa} a:not(.btn,.link){color:#111}', '<p><a href="/x">Link</a></p>', null],
+            'a:not(.btn,.link) does not match' => ['a{color:#aaa} a:not(.btn,.link){color:#111}', '<p><a class="link" href="/x">Link</a></p>', '2.32'],
+        ];
+    }
+
+    // D1: a rule behind an argument list is evaluated, so the verdict is the browser's and definite.
+    #[DataProvider('argumentListRows')]
+    public function test_argument_list_rules_give_a_definite_verdict(string $css, string $body, ?string $ratio): void
+    {
+        $violations = $this->analyze($this->page($css, $body));
+
+        $this->assertSame($ratio === null ? [] : [['contrast.insufficient', Severity::Error, $ratio, []]],
+            array_map(fn ($violation) => [$violation->key, $violation->severity, $violation->params['ratio'], $violation->tags], $violations));
+    }
+
+    // D1: style chains that differ only in what an argument looks at do not share a verdict (CssParser::selectorAttributes()).
+    public function test_attributes_named_inside_an_argument_list_split_the_style_chain(): void
+    {
+        foreach ([
+            [':where(p[data-tone="muted"], .none){color:#aaa}', '<p>a</p><p data-tone="strong">b</p><p data-tone="muted">c</p><p>d</p>'],
+            ['p:where([data-muted]){color:#aaa}', '<p>a</p><p>b</p><p data-muted>c</p><p>d</p>'],
+            ['p:is(#muted, .none){color:#aaa}', '<p>a</p><p id="ok">b</p><p id="muted">c</p><p>d</p>'],
+            [':where([data-tone="muted"] *){color:#aaa}', '<div><b>a</b></div><div data-tone="strong"><b>b</b></div><div data-tone="muted"><b>c</b></div><div><b>d</b></div>'],
+            ['p{color:#aaa} p:not([data-tone="muted"], .none){color:#111}', '<p>a</p><p data-tone="strong">b</p><p data-tone="muted">c</p><p>d</p>'],
+            ['p{color:#111} p:where(:not(:first-child, :last-child)){color:#aaa}', '<p>a</p><p>b</p><p>d</p>'],
+        ] as [$css, $body]) {
+            $violation = $this->assertHasViolation($this->analyze($this->page($css, $body)), 'contrast.insufficient', severity: Severity::Error);
+            $this->assertSame(1, $violation->meta['occurrences'], $css);
+        }
     }
 
     /** @return array<string, array{0: string, 1: string, 2: bool}> contrast report C1 rows (daisyUI 5 left out): CSS, body, whether the browser fails */
@@ -971,16 +1021,17 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         return [
             'Tailwind v4 odd:' => [$theme.'@layer utilities{.text-gray-500{color:var(--color-gray-500)} .odd\:bg-gray-900{&:nth-child(odd){background-color:var(--color-gray-900)}}}',
                 '<table><tbody><tr class="odd:bg-gray-900"><td class="text-gray-500">Row 1</td></tr><tr class="odd:bg-gray-900"><td class="text-gray-500">Row 2</td></tr></tbody></table>', true],
-            'Tailwind v4 *:' => [$theme.'@layer utilities{.\*\:text-gray-400{:is(&>*){color:var(--color-gray-400)}}}',
-                '<ul class="*:text-gray-400"><li>Item</li></ul>', true],
-            'typography :where()' => ['.prose :where(blockquote):not(:where([class~="not-prose"],[class~="not-prose"] *)){color:#9ca3af}',
-                '<div class="prose"><blockquote>Quote</blockquote></div>', true],
-            ':is(.card,.panel) p' => [':is(.card,.panel) p{color:#fff} .card{background:#111}', '<div class="card"><p>Text</p></div>', false],
-            ':where(.card) p' => [':where(.card) p{color:#fff} .card{background:#111}', '<div class="card"><p>Text</p></div>', false],
+            'Tailwind v4 *:odd:' => [$theme.'@layer utilities{.\*\:odd\:text-gray-400{:is(&>*){&:nth-child(odd){color:var(--color-gray-400)}}}}',
+                '<ul class="*:odd:text-gray-400"><li>Item</li></ul>', true],
+            'typography :where(), first of type' => ['.prose :where(blockquote p:first-of-type):not(:where([class~="not-prose"],[class~="not-prose"] *)){color:#9ca3af}',
+                '<div class="prose"><blockquote><p>Quote</p></blockquote></div>', true],
+            ':is(.a:has(b)) p' => [':is(.a:has(b)) p{color:#aaa}', '<div class="a"><b>b</b><p>Text</p></div>', true],
+            ':is(.card:has(p),.panel) p' => [':is(.card:has(p),.panel) p{color:#fff} .card:has(p){background:#111} p{background:#fff}', '<div class="card"><p>Text</p></div>', true],
+            ':where(h2 + .card) p' => ['p{color:#aaa} :where(h2 + .card) p{color:#111!important}', '<h2>Title</h2><div class="card"><p>Text</p></div>', false],
             'tr:nth-child(even)' => ['td{color:#767676} tr:nth-child(even){background:#e5e5e5}', '<table><tr><td>One</td></tr><tr><td>Two</td></tr></table>', true],
             'h2 + p' => ['h2 + p{background:#111} p{color:#222}', '<h2>Title</h2><p>Text</p>', true],
-            'a:not(.btn,.link) fails' => ['a:not(.btn,.link){color:#aaa}', '<p><a href="/x">Link</a></p>', true],
-            'a:not(.btn,.link) passes' => ['a{color:#aaa} a:not(.btn,.link){color:#111}', '<p><a href="/x">Link</a></p>', false],
+            'a:not(.btn,:visited) fails' => ['a:not(.btn,:visited){color:#aaa}', '<p><a href="/x">Link</a></p>', true],
+            'a:not(.btn,:visited) passes' => ['a{color:#aaa} a:not(.btn,:visited){color:#111}', '<p><a href="/x">Link</a></p>', false],
             'p:first-of-type fails' => ['p:first-of-type{color:#aaa}', '<p>First</p>', true],
             'p:first-of-type passes' => ['p{color:#aaa} p:first-of-type{color:#111}', '<p>First</p>', false],
             'a:any-link fails' => ['a:any-link{color:#aaa}', '<a href="/x">Link</a>', true],
@@ -1000,8 +1051,8 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertUncertainVerdict($this->analyze($this->page($css, $body)), $browserFails);
     }
 
-    // C1, Tailwind 3.4.1+ `darkMode: 'selector'`: 12.04:1 in a browser; the light estimate (2.54:1) is only a Warning.
-    public function test_tailwind_v3_selector_dark_mode_is_not_a_definite_error(): void
+    // C1, Tailwind 3.4.1+ `darkMode: 'selector'`: #d1d5db on #111827, 12.04:1; on a light page (no `.dark`) #9ca3af on white, 2.54:1.
+    public function test_tailwind_v3_selector_dark_mode_is_measured(): void
     {
         $css = '.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity))}'
             .'.text-gray-400{--tw-text-opacity:1;color:rgb(156 163 175 / var(--tw-text-opacity))}'
@@ -1009,7 +1060,14 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
             .'.dark\:text-gray-300:where(.dark, .dark *){--tw-text-opacity:1;color:rgb(209 213 219 / var(--tw-text-opacity))}';
         $html = '<html lang="en" class="dark"><head><style>'.$css.'</style></head><body class="bg-white dark:bg-gray-900"><p class="text-gray-400 dark:text-gray-300">Muted</p></body></html>';
 
-        $this->assertUncertainVerdict($this->analyze($html), false);
+        $this->assertSame(['12.04', []], $this->measuredParagraph($html));
+        $this->assertSame([], $this->analyze($html));
+
+        $light = $this->assertHasViolation($this->analyze(str_replace(' class="dark"', '', $html)), 'contrast.insufficient', severity: Severity::Error);
+        $this->assertSame(['2.54', []], [$light->params['ratio'], $light->tags], 'the dark rules do not apply');
+
+        $island = $this->assertHasViolation($this->analyze(str_replace([' class="dark"', '</body>'], ['', '<i class="dark"></i></body>'], $html)), 'contrast.insufficient', severity: Severity::Error);
+        $this->assertSame(['2.54', []], [$island->params['ratio'], $island->tags], 'nor with .dark elsewhere on the page');
     }
 
     // C1: a maybe rule that cannot beat the definite winner leaves the verdict definite.
@@ -1197,6 +1255,9 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
             'a zero padding' => [':where(ul.list) > li{padding:0}', '<ul class="list"><li class="t">Text</li></ul>', Severity::Error],
             'typography logical padding' => [':where(tbody td:first-child){padding-inline-start:0}', '<table><tbody><tr><td class="t">Text</td></tr></tbody></table>', Severity::Error],
             'min-width:auto on every child' => [':is(.flex) > *{min-width:auto}', '<div class="flex"><p class="t">Text</p></div>', Severity::Error],
+            'a zero padding, unsupported' => [':where(ul.list) > li:nth-child(1){padding:0}', '<ul class="list"><li class="t">Text</li></ul>', Severity::Error],
+            'typography logical padding, unsupported' => [':where(tbody td:nth-child(1)){padding-inline-start:0}', '<table><tbody><tr><td class="t">Text</td></tr></tbody></table>', Severity::Error],
+            'min-width:auto on every child, unsupported' => [':is(.flex) > :nth-child(1){min-width:auto}', '<div class="flex"><p class="t">Text</p></div>', Severity::Error],
             'completing a 1px overflow clip' => ['.t{position:absolute;width:1px;height:1px} .wrap:has(b) .t{overflow:hidden}', '<div class="wrap"><b>b</b><span class="t">Text</span></div>', Severity::Warning],
             'completing a clip on an ancestor' => ['.box{position:absolute} .wrap:has(b) .box{clip:rect(0,0,0,0)}', '<div class="wrap"><b>b</b><div class="box"><span class="t">Text</span></div></div>', Severity::Warning],
         ];
