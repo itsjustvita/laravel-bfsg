@@ -58,16 +58,18 @@ final class Sanitizer
     }
 
     /**
-     * $text with redactUrl() applied to every absolute URL in it (of any scheme: `mysql://user:pass@host/db` too), each
-     * then shortened to $max code points if given. Always before the text itself is shortened: a cut between a password and
-     * its `@` would hide that it is one. Linear: a run of scheme characters without `://` is skipped as a whole.
+     * $text without the user information of every absolute URL in it (of any scheme: `mysql://user:pass@host/db` too, and
+     * those inside or right behind another URL), each then shortened to $max code points if given. Always before the text
+     * itself is shortened: a cut between a password and its `@` would hide that it is one. Whatever precedes a scheme does
+     * not matter: `[31mhttps://…` is what terminal() leaves of a coloured URL. Linear: a run of scheme characters without
+     * `://` is skipped as a whole.
      */
     public static function redactUrls(string $text, ?int $max = null): string
     {
         return (string) preg_replace_callback(
-            '~\b[a-z][a-z0-9+.\-]*+(?:(*SKIP)://[^\s"\'<>]++|(*SKIP)(*FAIL))~iu',
+            '~[a-z][a-z0-9+.\-]*+(?:(*SKIP)://[^\s"\'<>]++|(*SKIP)(*FAIL))~iu',
             function (array $match) use ($max): string {
-                $url = self::redactUrl($match[0]);
+                $url = (string) preg_replace('~://(?:[^/?#@]*+@)++~', '://', $match[0]);
 
                 return $max === null ? $url : self::truncate($url, $max);
             },

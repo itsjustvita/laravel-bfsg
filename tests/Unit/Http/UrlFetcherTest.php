@@ -28,6 +28,7 @@ use ItsJustVita\LaravelBfsg\Http\InProcessFetcher;
 use ItsJustVita\LaravelBfsg\Http\StylesheetInliner;
 use ItsJustVita\LaravelBfsg\Http\UrlFetcher;
 use ItsJustVita\LaravelBfsg\Severity;
+use ItsJustVita\LaravelBfsg\Support\Sanitizer;
 use ItsJustVita\LaravelBfsg\Tests\Support\PerformanceBudget;
 use ItsJustVita\LaravelBfsg\Tests\Support\ProxyVariables;
 use ItsJustVita\LaravelBfsg\Tests\TestCase;
@@ -388,12 +389,25 @@ class UrlFetcherTest extends TestCase
             throw $exception;
         });
 
-        $failure = $this->failure('/boom');
-        gc_collect_cycles();
+        $this->app['router']->get('/late', function () use (&$thrown) {
+            return response()->stream(function () use (&$thrown) {
+                $exception = new \RuntimeException('boom');
+                $thrown = \WeakReference::create($exception);
 
-        $this->assertNull($thrown?->get());
-        $this->assertNull($failure->getPrevious());
-        $this->assertStringContainsString('boom', (string) $failure->cause);
+                throw $exception;
+            });
+        });
+
+        foreach (['/boom', '/late'] as $url) {
+            $thrown = null;
+            $failure = $this->failure($url);
+            gc_collect_cycles();
+
+            $this->assertInstanceOf(\WeakReference::class, $thrown, $url);
+            $this->assertNull($thrown->get(), $url);
+            $this->assertNull($failure->getPrevious(), $url);
+            $this->assertStringContainsString('boom', (string) $failure->cause, $url);
+        }
     }
 
     public function test_a_failing_stylesheet_does_not_show_its_cause(): void
@@ -405,6 +419,15 @@ class UrlFetcherTest extends TestCase
         $page = $this->fetcher()->fetch('/page');
 
         $this->assertStringNotContainsString('theme secret', $page->html.implode(' ', $page->warnings));
+        $warnings = $page->warnings;
+
+        // Thrown while the stylesheet is streamed: the same warning
+        $this->app['router']->get('/theme.css', fn () => response()->stream(fn () => throw new \RuntimeException('theme secret')));
+
+        foreach ([true, false] as $debug) {
+            config()->set('app.debug', $debug);
+            $this->assertSame($warnings, $this->fetcher()->fetch('/page')->warnings);
+        }
     }
 
     public function test_a_cause_is_redacted_like_the_message(): void
@@ -430,8 +453,63 @@ class UrlFetcherTest extends TestCase
             $this->assertSame($message, $this->failure('https://example.com/x')->getMessage());
         }
 
-        $this->app['router']->get('/late', fn () => response()->stream(fn () => throw new \RuntimeException('No answer from mysql://root:s3cret@db.internal/app')));
-        $this->assertStringEndsWith('No answer from mysql://db.internal/app', $this->failure('/late')->getMessage());
+    }
+
+    // What a streamed response throws leaves the kernel: the handler never gets it, so it is not in the log either.
+    public function test_an_exception_while_a_response_is_streamed_is_shown_like_a_cause(): void
+    {
+        $this->app['router']->get('/late', fn () => response()->stream(fn () => throw new \RuntimeException("No answer from\n mysql://root:s3cret@db.internal/app")));
+        $line = __LINE__ - 1;
+        $this->app['router']->get('/late-query', fn () => response()->stream(fn () => DB::select('select * from bfsg_missing where token = ?', ['s3cret'])));
+
+        config()->set('app.debug', false);
+        $this->assertSame('Fetching http://localhost/late failed: RuntimeException.', $this->failure('/late')->getMessage());
+        $this->assertSame('Fetching http://localhost/late-query failed: Illuminate\Database\QueryException.', $this->failure('/late-query')->getMessage());
+
+        config()->set('app.debug', true);
+        $failure = $this->failure('/late');
+        $this->assertSame('RuntimeException: No answer from mysql://db.internal/app ('.__FILE__.':'.$line.')', $failure->cause);
+        $this->assertSame('Fetching http://localhost/late failed: '.$failure->cause, $failure->getMessage());
+        $this->assertNull($failure->status);
+        $this->assertNull($failure->getPrevious());
+
+        $message = $this->failure('/late-query')->getMessage();
+        $this->assertStringStartsWith('Fetching http://localhost/late-query failed: Illuminate\Database\QueryException: SQLSTATE[HY000]: General error: 1 no such table: bfsg_missing (', $message);
+        $this->assertStringNotContainsString('s3cret', $message);
+        $this->assertStringNotContainsStringIgnoringCase('select', $message);
+    }
+
+    // Only the exception of the application: a wrong option is explained as before.
+    public function test_a_guard_that_is_not_defined_is_named_without_debug_mode(): void
+    {
+        config()->set('app.debug', false);
+
+        $message = $this->failure('/x', new FetchOptions(actingAs: new GenericUser(['id' => 1]), guard: 'nope'))->getMessage();
+
+        $this->assertSame('Fetching http://localhost/x failed: Auth guard [nope] is not defined.', $message);
+    }
+
+    // The base path goes where a path starts, not inside a URL or another path that has the same directories.
+    public function test_the_cause_shows_paths_of_the_application_without_its_base_path(): void
+    {
+        config()->set('app.debug', true);
+        $message = '';
+        $this->app['router']->get('/boom', function () use (&$message) {
+            throw new \RuntimeException($message);
+        });
+        $base = base_path();
+        $windows = str_replace('/', '\\', $base);
+        $cases = [
+            "https://api.test{$base}/users in {$base}/packages/shop{$base}/app/Price.php" => "https://api.test{$base}/users in packages/shop{$base}/app/Price.php",
+            "{$base}/a [{$base}/b] ({$base}/c) \"{$base}/d\" '{$base}/e' path={$base}/f at:{$base}/g" => 'a [b] (c) "d" \'e\' path=f at:g',
+            "{$windows}\\app\\Price.php {$base}\\x.php" => 'app\\Price.php x.php',
+            "file://{$base}/a {$base}-old/b {$base}" => "file://{$base}/a {$base}-old/b {$base}",
+        ];
+
+        foreach ($cases as $message => $expected) {
+            // Without the limit on the length: the base path of the test application is long
+            $this->assertStringStartsWith('RuntimeException: '.Sanitizer::truncate($expected, 200).' (', (string) $this->failure('/boom')->cause);
+        }
     }
 
     public function test_same_origin_stylesheets_are_inlined_in_place(): void
@@ -659,7 +737,7 @@ class UrlFetcherTest extends TestCase
 
         $this->assertStringContainsString('Invalid URL', $this->failure('http://exa mple.com/')->getMessage());
         $this->assertStringContainsString('Invalid URL', $this->failure('https://example.com/bad')->getMessage());
-        $this->assertStringContainsString('stream exploded', $this->failure('/stream-boom')->getMessage());
+        $this->assertStringEndsWith('/stream-boom failed: RuntimeException.', $this->failure('/stream-boom')->getMessage());
     }
 
     public function test_allowed_hosts_accept_ipv6_brackets_and_trailing_dots(): void
@@ -1322,7 +1400,7 @@ class UrlFetcherTest extends TestCase
         $this->assertSame(self::PAGE, $noisy->html, 'output before the stream is not part of the body');
         $this->assertSame(['The application wrote 1 bytes outside the response; they were discarded.'], $noisy->warnings);
         $this->assertSame(500, $unclosed->status);
-        $this->assertStringContainsString('stream boom', $broken->getMessage());
+        $this->assertStringEndsWith('/stream-boom failed: RuntimeException.', $broken->getMessage());
     }
 
     public function test_scoped_instances_do_not_leak_between_fetches(): void

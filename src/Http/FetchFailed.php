@@ -73,6 +73,12 @@ final class FetchFailed extends RuntimeException
         return new self("Fetching {$url} failed with HTTP {$status}.".($cause === null ? '' : " Cause: {$cause}"), $url, $status, $cause);
     }
 
+    /** The application died of $cause without an answer (InProcessFetcher). */
+    public static function inProcess(string $url, string $cause): self
+    {
+        return new self("Fetching {$url} failed: {$cause}", $url, cause: $cause);
+    }
+
     public static function notHtml(string $url, string $contentType): self
     {
         return new self("{$url} is not an HTML page (Content-Type: {$contentType}).", $url, 200);

@@ -513,7 +513,12 @@ class UrlFetcher
             }
         }
 
-        $response = $this->request($url, $client, $options, $viaKernel, $maxBytes, $pin, self::STYLESHEET_ACCEPT);
+        try {
+            $response = $this->request($url, $client, $options, $viaKernel, $maxBytes, $pin, self::STYLESHEET_ACCEPT);
+        } catch (FetchFailed $e) {
+            // What the application died of is not shown for a stylesheet, as for one it answers with a status of 500
+            return $e->cause === null ? throw $e : null;
+        }
 
         if ($response['status'] < 200 || $response['status'] >= 300) {
             return null;

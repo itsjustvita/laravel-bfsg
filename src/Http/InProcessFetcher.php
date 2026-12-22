@@ -43,7 +43,11 @@ class InProcessFetcher
 
     public function __construct(private Application $app) {}
 
-    /** @return array{status: int, location: ?string, contentType: string, body: string, cause: ?string, warnings: list<string>} */
+    /**
+     * @return array{status: int, location: ?string, contentType: string, body: string, cause: ?string, warnings: list<string>}
+     *
+     * @throws FetchFailed with a cause, when an exception of the application leaves the kernel
+     */
     public function get(string $url, ?Authenticatable $user = null, ?string $guard = null, string $accept = 'text/html,application/xhtml+xml'): array
     {
         $request = $this->request($url, $accept);
@@ -68,15 +72,20 @@ class InProcessFetcher
                 }
             }
 
-            $response = $this->app->make(Kernel::class)->handle($request);
+            try {
+                $response = $this->app->make(Kernel::class)->handle($request);
 
-            $result = [
-                'status' => $response->getStatusCode(),
-                'location' => $response->headers->get('Location'),
-                'contentType' => (string) $response->headers->get('Content-Type', ''),
-                'body' => $response instanceof StreamedResponse ? $capture->body($response->sendContent(...)) : $this->body($response),
-                'cause' => $this->cause($response),
-            ];
+                $result = [
+                    'status' => $response->getStatusCode(),
+                    'location' => $response->headers->get('Location'),
+                    'contentType' => (string) $response->headers->get('Content-Type', ''),
+                    'body' => $response instanceof StreamedResponse ? $capture->body($response->sendContent(...)) : $this->body($response),
+                    'cause' => $this->cause($response),
+                ];
+            } catch (Throwable $e) {
+                // Thrown while a streamed response was sent, or by the exception handler itself: not in the log
+                throw FetchFailed::inProcess($url, $this->describe($e, logged: false));
+            }
         } finally {
             try {
                 $stray = $capture->stop();
@@ -290,23 +299,25 @@ class InProcessFetcher
         return $contents === false ? null : $contents;
     }
 
-    /**
-     * The exception behind a server error, which Laravel's handler leaves on the response, as one line without control
-     * characters; null for any other response. View exceptions stand for the one thrown in the view, and name its template.
-     * The message and the place are for debug mode, where Laravel shows them on the page as well: without it the class alone
-     * is named, with a reference to the log except for abort(), which Laravel does not log (the handler is not asked: its
-     * shouldReport() counts against the application's own throttling). The message of a query exception holds the SQL with
-     * its bindings, so that of the driver takes its place. Credentials in the URLs of a message are removed before it is
-     * shortened. Only the text leaves the fetch, never the exception.
-     */
+    /** The exception behind a server error, which Laravel's handler leaves on the response; null for any other response. */
     private function cause(Response $response): ?string
     {
         $exception = $response->getStatusCode() >= 500 ? ($response->exception ?? null) : null;
 
-        if (! $exception instanceof Throwable) {
-            return null;
-        }
+        return $exception instanceof Throwable ? $this->describe($exception, logged: true) : null;
+    }
 
+    /**
+     * An exception of the application as one line without control characters. View exceptions stand for the one thrown in
+     * the view, and name its template. The message and the place are for debug mode, where Laravel shows them on the page as
+     * well: without it the class alone is named, with a reference to the log if the handler got the exception ($logged),
+     * except for abort(), which Laravel does not log (the handler is not asked: its shouldReport() counts against the
+     * application's own throttling). The message of a query exception holds the SQL with its bindings, so that of the
+     * driver takes its place. Credentials in the URLs of a message are removed before it is shortened. Only the text leaves
+     * the fetch, never the exception.
+     */
+    private function describe(Throwable $exception, bool $logged): string
+    {
         $view = '';
 
         while ($exception instanceof ViewException && $exception->getPrevious() !== null) {
@@ -318,11 +329,10 @@ class InProcessFetcher
         $class = get_debug_type($exception);
 
         if (! $this->app->make('config')->get('app.debug')) {
-            return $class.($exception instanceof HttpExceptionInterface ? '.' : "; see the application's log.");
+            return $class.($logged && ! $exception instanceof HttpExceptionInterface ? "; see the application's log." : '.');
         }
 
-        $line = fn (string $text): string => trim((string) preg_replace('/\s+/u', ' ', str_replace($this->app->basePath().'/', '', Sanitizer::redactUrls(Sanitizer::terminal($text)))));
-        $message = Sanitizer::truncate($line($exception instanceof QueryException ? (string) $exception->getPrevious()?->getMessage() : $exception->getMessage()), self::MAX_CAUSE_MESSAGE);
+        $message = Sanitizer::truncate($this->line($exception instanceof QueryException ? (string) $exception->getPrevious()?->getMessage() : $exception->getMessage()), self::MAX_CAUSE_MESSAGE);
         $place = $exception->getFile().':'.$exception->getLine();
 
         if ($view !== '') {
@@ -331,7 +341,26 @@ class InProcessFetcher
             $place = ($compiled ? '' : $place.', ').'view '.$view;
         }
 
-        return $class.($message === '' ? '' : ': '.$message).' ('.$line($place).')';
+        return $class.($message === '' ? '' : ': '.$message).' ('.$this->line($place).')';
+    }
+
+    /**
+     * $text as one line without control characters and credentials, its paths relative to the application. The base path is
+     * removed only where a path starts (not in `https://api.test/app/users` or `/srv/shop/app/x.php` of an application in
+     * `/app`), with either separator: Windows has both.
+     */
+    private function line(string $text): string
+    {
+        $text = Sanitizer::redactUrls(Sanitizer::terminal($text));
+        $base = mb_scrub($this->app->basePath(), 'UTF-8');
+
+        if ($base !== '') {
+            $path = implode('[/\\\\]', array_map(fn (string $name): string => preg_quote($name, '~'), explode('/', strtr($base, '\\', '/'))));
+            // Before it: the start of the text, whitespace, a bracket, a quote or a separator
+            $text = (string) preg_replace('~(?<![^\s\p{Ps}\p{Pi}\p{Pf}"\'`<>=:,;|])'.$path.'[/\\\\]~u', '', $text);
+        }
+
+        return trim((string) preg_replace('/\s+/u', ' ', $text));
     }
 
     /** The template Laravel names at the end of a view exception's message (` (View: /path/x.blade.php)`), else ''. */

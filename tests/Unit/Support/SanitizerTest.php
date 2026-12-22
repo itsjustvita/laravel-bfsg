@@ -3,7 +3,10 @@
 namespace ItsJustVita\LaravelBfsg\Tests\Unit\Support;
 
 use ItsJustVita\LaravelBfsg\Support\Sanitizer;
+use ItsJustVita\LaravelBfsg\Tests\Support\PerformanceBudget;
 use League\CommonMark\CommonMarkConverter;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 class SanitizerTest extends TestCase
@@ -72,6 +75,43 @@ class SanitizerTest extends TestCase
             Sanitizer::redactUrls('No route to mysql://root:p@ss@db.internal:3306/app or "https://key@api.test/v1?to=a@b.test" (https://shop.test/), mail root@db'),
         );
         $this->assertSame('redis://cache… and https://a.tes…', Sanitizer::redactUrls('redis://:s3cret@cache.internal and https://a.test/xyz', 14));
+    }
+
+    // terminal() removes the escape character of a colour only: `[31m` stays in front of the scheme.
+    #[DataProvider('urlsBehindOtherText')]
+    public function test_credentials_are_removed_whatever_precedes_the_url(string $text, string $expected): void
+    {
+        $this->assertSame($expected, Sanitizer::redactUrls(Sanitizer::terminal($text)));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function urlsBehindOtherText(): array
+    {
+        return [
+            'a colour' => ["\e[31mhttps://user:s3cret@host/x\e[0m", '[31mhttps://host/x[0m'],
+            'an underscore' => ['DSN_https://u:s3cret@h/x', 'DSN_https://h/x'],
+            'a digit' => ['1https://u:s3cret@h/x 2.mysql://u:s3cret@h', '1https://h/x 2.mysql://h'],
+            'a letter' => ['fürhttps://u:s3cret@h/x', 'fürhttps://h/x'],
+            'another scheme' => ['jdbc:mysql://u:s3cret@h/x', 'jdbc:mysql://h/x'],
+            'another URL' => ['redis://a:s3cret@h1:1,redis://b:s3cret@h2:2 https://p.test/https://u:s3cret@h/x', 'redis://h1:1,redis://h2:2 https://p.test/https://h/x'],
+            'a URL without credentials' => ['https://p.test/?to=https://h/x&by=a@b.test', 'https://p.test/?to=https://h/x&by=a@b.test'],
+        ];
+    }
+
+    #[Group('performance')]
+    public function test_urls_are_found_in_linear_time(): void
+    {
+        foreach (['a', 'a+', '1a', '_a', 'a://', 'http://a@', '://', '@', 'a://@', 'ü'] as $part) {
+            foreach (['', ' a://', 'a://b'] as $start) {
+                $text = $start.str_repeat($part, intdiv(300000, strlen($part)));
+                $started = microtime(true);
+                $redacted = Sanitizer::redactUrls($text);
+                $elapsed = microtime(true) - $started;
+
+                $this->assertNotSame('', $redacted, "{$start}{$part}: the pattern failed");
+                $this->assertLessThan(PerformanceBudget::seconds(0.2), $elapsed, sprintf('%s%s took %.2f s', $start, $part, $elapsed));
+            }
+        }
     }
 
     public function test_truncate_is_multibyte_safe_and_marks_the_cut(): void

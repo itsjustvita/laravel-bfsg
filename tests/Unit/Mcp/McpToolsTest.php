@@ -266,6 +266,11 @@ class McpToolsTest extends TestCase
         $this->assertStringNotContainsString('hunter2', $text);
         $this->assertStringNotContainsString(str_repeat('b', 121), $text);
 
+        // Also one that is thrown while the response is streamed
+        $this->app['router']->get('/late/'.$path, fn () => response()->stream(fn () => throw new RuntimeException(str_repeat('m', 180))));
+        $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => '/late/'.$path])->assertHasErrors([' failed: RuntimeException: mmm'])->text();
+        $this->assertStringEndsWith('('.__FILE__.':'.(__LINE__ - 2).')', $text);
+
         config()->set('app.debug', false);
         $text = BfsgMcpServer::tool(AnalyzeUrl::class, ['url' => $path])->text();
         $this->assertStringEndsWith('failed with HTTP 500. Cause: RuntimeException; see the application\'s log.', $text);
