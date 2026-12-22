@@ -4,8 +4,11 @@ namespace ItsJustVita\LaravelBfsg\Tests\Unit;
 
 use ItsJustVita\LaravelBfsg\Analyzers\FocusAnalyzer;
 use ItsJustVita\LaravelBfsg\Contracts\Analyzer;
+use ItsJustVita\LaravelBfsg\Dom\HtmlDocument;
 use ItsJustVita\LaravelBfsg\Severity;
 use ItsJustVita\LaravelBfsg\Tests\Support\AnalyzerTestCase;
+use ItsJustVita\LaravelBfsg\Violation;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class FocusAnalyzerTest extends AnalyzerTestCase
 {
@@ -19,6 +22,15 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         $mediaAttribute = $media === '' ? '' : ' media="'.$media.'"';
 
         return '<html><head><style'.$mediaAttribute.'>'.$css.'</style></head><body>'.$body.'</body></html>';
+    }
+
+    /** @param  list<array{0: Severity, 1: list<string>}>  $expected  severity and tags of the findings, all focus.outline_removed */
+    private function assertOnlyOutlineRemoved(array $expected, string $html, string $message = ''): void
+    {
+        $violations = $this->analyze($html);
+
+        $this->assertViolationCount($violations, 'focus.outline_removed', count($violations));
+        $this->assertSame($expected, array_map(fn (Violation $violation) => [$violation->severity, $violation->tags], $violations), $message);
     }
 
     public function test_inline_outline_removal_on_focusable_elements(): void
@@ -149,7 +161,7 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         $button = '<button class="b">Save</button>';
         $reset = 'button:is(:focus,:hover):focus-visible{outline:none}';
 
-        foreach ([$reset, 'button:is(.none,:hover):focus{outline:none}', ':where(:hover,:active):focus{outline:none}', 'button:not(.x):is(:focus,:hover):focus{outline:none}', 'button:not(:hover,.x):focus{outline:none}',
+        foreach ([$reset, 'button:is(.none,:hover):focus{outline:none}', ':where(:hover,:active):focus{outline:none}',
             $reset.' .b:focus-visible{outline-style:none} .c:focus{box-shadow:0 0 0 3px #005fcc}', 'button:is(:focus,:hover):focus{outline-width:0} button:focus{outline-style:solid}'] as $css) {
             $this->assertHasViolation($this->analyze($this->styled($css, $button)), 'focus.outline_removed', severity: Severity::Error);
         }
@@ -157,6 +169,131 @@ class FocusAnalyzerTest extends AnalyzerTestCase
         foreach ([$reset.' button:focus-visible{box-shadow:0 0 0 3px #005fcc}', $reset.' .b:focus{outline-style:solid}', $reset.' :focus-visible{outline:2px solid #005fcc}',
             $reset.' button:is(:focus,:hover):focus-visible{outline:2px solid #005fcc}', 'a:is(:focus,:hover):focus{outline:none}'] as $css) {
             $this->assertSame([], $this->analyze($this->styled($css, $button)), $css);
+        }
+
+        // Next to a :not() the state cannot be evaluated.
+        foreach (['button:not(.x):is(:focus,:hover):focus{outline:none}', 'button:not(:hover,.x):focus{outline:none}'] as $css) {
+            $this->assertOnlyOutlineRemoved([[Severity::Warning, ['approximate']]], $this->styled($css, $button));
+        }
+    }
+
+    /** @return array<string, array{0: string, 1: string}> a base selector the parser does not evaluate, and a body where it matches the link */
+    public static function undecidedSelectors(): array
+    {
+        $deep = '<div class="a b c d e f g"><a class="btn" href="/">Link</a></div>';
+        $sibling = '<p>Text</p><a class="btn" href="/">Link</a>';
+
+        return [
+            'more conditions than the bounds allow' => ['.a.b.c.d.e.f.g .btn', $deep],
+            'the same over child combinators' => ['.a>.b>.c>.d>.e>.f>.g .btn', $deep],
+            ':has()' => ['.btn:has(span)', '<a class="btn" href="/"><span>Link</span></a>'],
+            'next sibling' => ['p + .btn', $sibling],
+            'subsequent sibling' => ['p ~ .btn', $sibling],
+            ':nth-child()' => ['.btn:nth-child(2)', $sibling],
+        ];
+    }
+
+    // I2: a selector that cannot be evaluated is no proof, neither of a removed outline nor of a missing indicator.
+    #[DataProvider('undecidedSelectors')]
+    public function test_an_undecided_selector_gives_an_approximate_warning(string $base, string $body): void
+    {
+        $warning = [[Severity::Warning, ['approximate']]];
+
+        $this->assertOnlyOutlineRemoved($warning, $this->styled($base.':focus{outline:none}', $body), 'removal');
+        $this->assertOnlyOutlineRemoved($warning, $this->styled('a:focus{outline:none} '.$base.':focus{outline:2px solid #005fcc}', $body), 'outline');
+        $this->assertOnlyOutlineRemoved($warning, $this->styled('a:focus{outline:none} '.$base.':focus{box-shadow:0 0 0 2px #005fcc}', $body), 'box-shadow');
+        $this->assertOnlyOutlineRemoved($warning, $this->styled('a:focus{outline:none} '.$base.':focus{outline-style:solid}', $body), 'longhand');
+        $this->assertOnlyOutlineRemoved($warning, $this->styled('a:focus{outline-style:solid;outline-width:0} '.$base.':focus{outline-width:2px}', $body), 'the missing longhand');
+
+        // The page has none of the names it needs: it matches nothing.
+        $this->assertOnlyOutlineRemoved([], $this->styled('.none '.$base.':focus{outline:none}', $body), 'removal without a match');
+        $this->assertOnlyOutlineRemoved([[Severity::Error, []]], $this->styled('a:focus{outline:none} .none '.$base.':focus{outline:2px solid #005fcc}', $body), 'indicator without a match');
+    }
+
+    // Its last compound limits the elements it can concern.
+    #[DataProvider('undecidedSelectors')]
+    public function test_an_undecided_selector_concerns_only_the_elements_its_last_compound_matches(string $base, string $body): void
+    {
+        $error = [[Severity::Error, []]];
+        $body .= '<button>Save</button><div class="btn">Text</div>';
+
+        $this->assertOnlyOutlineRemoved($error, $this->styled('button:focus{outline:none} '.$base.':focus{outline:2px solid #005fcc}', $body), 'indicator of another element');
+        $this->assertOnlyOutlineRemoved($error, $this->styled(':is(a,button):focus{outline:none} '.$base.':focus{outline:2px solid #005fcc}', $body), 'of one of two');
+        $this->assertOnlyOutlineRemoved($error, $this->styled('a:focus{outline:none} '.$base.':focus{outline-width:2px}', $body), 'a width alone does not paint');
+        $this->assertOnlyOutlineRemoved([], $this->styled($base.':focus{outline:none} a:focus-visible{outline:2px solid #005fcc}', $body), 'every link has an indicator');
+        $this->assertOnlyOutlineRemoved([], $this->styled($base.':focus{outline:none} '.$base.':focus-visible{outline:2px solid #005fcc}', $body), 'the same selector has one');
+        $this->assertOnlyOutlineRemoved([], $this->styled(str_replace('.btn', 'div', $base).':focus{outline:none}', $body.'<div><span>Text</span></div>'), 'nothing focusable');
+    }
+
+    public function test_the_last_compound_of_an_undecided_selector_is_read_past_strings_and_brackets(): void
+    {
+        $warning = [[Severity::Warning, ['approximate']]];
+
+        foreach (['p + a[title="b > button"]', 'p + a:not([title*=" ~ "]):not(.x > .y)', 'p + a:is(button, a:has(b))', 'p+.x\\+button', 'p ~ *', 'p + :nth-child(2)'] as $base) {
+            $body = '<p>Text</p><a class="x+button" href="/" title="b > button"><b>Link</b></a>';
+
+            $this->assertOnlyOutlineRemoved($warning, $this->styled('a:focus{outline:none} '.$base.':focus{outline:2px solid #005fcc}', $body), $base);
+            $this->assertOnlyOutlineRemoved($warning, $this->styled($base.':focus{outline:none}', $body), $base);
+        }
+    }
+
+    public function test_an_undecided_selector_that_the_page_cannot_match_gives_no_finding(): void
+    {
+        $this->assertOnlyOutlineRemoved([], $this->styled('.a.b.c.d.e.f.g .btn:focus{outline:none}'));
+
+        $css = 'html[lang|="de"].js.t a:focus{outline:none}';
+        $this->assertOnlyOutlineRemoved([], str_replace('<html>', '<html lang="en">', $this->styled($css)));
+        $this->assertOnlyOutlineRemoved([[Severity::Warning, ['approximate']]], str_replace('<html>', '<html lang="de" class="js t">', $this->styled($css)));
+    }
+
+    // An indicator that needs the pointer as well is none for the keyboard.
+    public function test_an_indicator_that_needs_another_state_does_not_count(): void
+    {
+        $body = '<nav class="nav"><a class="btn" href="/">Link</a></nav>';
+
+        foreach (['a:hover', '.btn:not(:disabled):active', '.nav:hover a', 'a:VISITED'] as $base) {
+            $this->assertOnlyOutlineRemoved([[Severity::Error, []]], $this->styled('a:focus{outline:none} '.$base.':focus{outline:2px solid #005fcc}', $body), $base);
+            $this->assertOnlyOutlineRemoved([[Severity::Error, []]], $this->styled('a:focus{outline:none} '.$base.':focus{outline-style:solid}', $body), $base);
+        }
+
+        foreach (['a:not(:hover)', '.nav:focus-within a', 'a:is(:hover, :focus)', '.nav:not(:hover, :active) a:enabled'] as $base) {
+            $this->assertOnlyOutlineRemoved([[Severity::Warning, ['approximate']]], $this->styled('a:focus{outline:none} '.$base.':focus{outline:2px solid #005fcc}', $body), $base);
+        }
+    }
+
+    public function test_an_undecided_indicator_leaves_a_script_only_target_a_notice(): void
+    {
+        $css = '#main:focus{outline:none} p + #main:focus{outline:2px solid #005fcc}';
+
+        $this->assertOnlyOutlineRemoved([[Severity::Notice, []]], $this->styled($css, '<p>Text</p><main id="main" tabindex="-1"><h1>Welcome</h1></main>'));
+    }
+
+    public function test_an_error_and_an_approximate_warning_are_reported_once_each(): void
+    {
+        $css = 'p + a:focus{outline:none} a:focus{outline:none} p ~ a:focus{outline:none} [href]:focus{outline:none}';
+        $violations = $this->analyze($this->styled($css, '<p>Text</p><a href="/">Link</a>'));
+
+        $this->assertSame([[Severity::Warning, 'p + a:focus'], [Severity::Error, 'a:focus']], array_map(fn (Violation $violation) => [$violation->severity, $violation->params['selector']], $violations));
+    }
+
+    // I3: what the deadline does not reach is undecided, unless it needs no look at the elements.
+    public function test_a_removal_after_the_deadline_is_undecided(): void
+    {
+        $analyzer = new FocusAnalyzer;
+        $severity = function (string $base, array $indicators, float $deadline): ?Severity {
+            $this->document = HtmlDocument::fromHtml('<a href="/">Link</a>');
+            $this->deadline = $deadline;
+            $matches = [];
+
+            return $this->uncoveredSeverity($this->document->cssParser(), $base, $indicators, [], $matches);
+        };
+
+        foreach ([['a', [], Severity::Error], ['a', ['button'], Severity::Error], ['button', [], null], ['.none a', [], null], ['a', ['a'], null], ['a', ['[href]'], null]] as [$base, $indicators, $expected]) {
+            $this->assertSame($expected, $severity->call($analyzer, $base, $indicators, INF));
+        }
+
+        foreach ([['a', [], Severity::Warning], ['button', [], Severity::Warning], ['.none a', [], null], ['a', ['a'], null], ['a', ['[href]'], Severity::Warning]] as [$base, $indicators, $expected]) {
+            $this->assertSame($expected, $severity->call($analyzer, $base, $indicators, 0.0));
         }
     }
 

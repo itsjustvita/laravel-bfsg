@@ -25,11 +25,30 @@ class FocusAnalyzer extends BaseAnalyzer
     /** User-action pseudo-classes outside strings and escapes. */
     private const USER_ACTION_STATE = '/(?:\\\\.|"[^"]*+"|\'[^\']*+\')(*SKIP)(*FAIL)|:(?:hover|focus-visible|focus-within|focus|active|visited)(?![\w-])/is';
 
+    /** A string; like the brackets below it may stay open to the end, so that no part of a selector is read twice. */
+    private const QUOTED = '"(?:[^"\\\\]++|\\\\.)*+(?:"|$)|\'(?:[^\'\\\\]++|\\\\.)*+(?:\'|$)';
+
+    /** Escapes and attribute selectors: the patterns below skip them. */
+    private const OPAQUE = '(?:\\\\(?:[0-9a-f]{1,6}\s?|.)|\[(?:[^\]"\'\\\\]++|\\\\.|'.self::QUOTED.')*+(?:\]|$))(*SKIP)(*FAIL)';
+
+    /** The arguments of a pseudo-class, with nested ones. */
+    private const ARGUMENTS = '(\((?:[^()"\'\\\\]++|\\\\.|'.self::QUOTED.'|(?1))*+(?:\)|$))';
+
+    private const PSEUDO = '/'.self::OPAQUE.'|::?[\w-]++'.self::ARGUMENTS.'?+/is';
+
+    private const COMBINATOR = '/'.self::OPAQUE.'|[\s>+~]++/is';
+
+    /** A state outside arguments that does not hold just because the element has keyboard focus. */
+    private const OTHER_STATE = '/'.self::OPAQUE.'|'.self::ARGUMENTS.'(*SKIP)(*FAIL)|:(?:hover|active|visited)(?![\w-])/is';
+
     protected string $key = 'focus';
 
     protected string $description = 'Visible keyboard focus';
 
     protected array $rules = ['2.4.7'];
+
+    /** When checkStylesheets() stops asking for elements (microtime(true) value): an XPath query per focus rule can take long on a hostile page. */
+    private float $deadline = INF;
 
     public function __construct(private ?CssParser $cssParser = null) {}
 
@@ -61,10 +80,13 @@ class FocusAnalyzer extends BaseAnalyzer
      * reported once per <style> element with the first offending selector as the parameter. A per-selector
      * reset is fine when a global rule, a rule with the same base selector, or — element by element — any
      * focus rule matching the same elements (utility classes: .focus\:outline-none + .focus\:ring-2)
-     * paints an indicator. Resets whose base selector matches no element on the page are ignored.
+     * paints an indicator. Resets whose base selector matches no element on the page are ignored. A per-selector
+     * reset that could not be decided (uncoveredSeverity()) is a Warning tagged `approximate`.
      */
     protected function checkStylesheets(CssParser $parser): void
     {
+        $this->deadline = microtime(true) + CssParser::INDEX_TIME_BUDGET_SECONDS;
+
         $removals = [];
         $indicators = [];
         $outlines = [];
@@ -95,6 +117,7 @@ class FocusAnalyzer extends BaseAnalyzer
         }
 
         $matches = [];
+        $globalVisible = $this->outlineVisible($this->mergeParts(array_column(array_filter($outlines, fn (array $o) => $o['base'] === ''), 'parts')));
 
         $styles = $this->document->styleElements();
         $reported = [];
@@ -103,7 +126,7 @@ class FocusAnalyzer extends BaseAnalyzer
             $global = $removal['base'] === '';
 
             if ($global) {
-                $severity = $this->outlineVisible($this->mergeParts(array_column(array_filter($outlines, fn (array $o) => $o['base'] === ''), 'parts'))) ? null : Severity::Error;
+                $severity = $globalVisible ? null : Severity::Error;
             } else {
                 $severity = $this->uncoveredSeverity($parser, $removal['base'], $indicators, $outlines, $matches);
             }
@@ -124,7 +147,7 @@ class FocusAnalyzer extends BaseAnalyzer
             if ($global) {
                 $this->report('outline_removed_global', Severity::Error, '2.4.7', $style, ['selector' => $removal['selector']]);
             } else {
-                $this->report('outline_removed', $severity, '2.4.7', $style, ['selector' => $removal['selector']]);
+                $this->report('outline_removed', $severity, '2.4.7', $style, ['selector' => $removal['selector']], tags: $severity === Severity::Warning ? ['approximate'] : []);
             }
         }
     }
@@ -132,50 +155,38 @@ class FocusAnalyzer extends BaseAnalyzer
     /**
      * Error when a focusable element matching $base has no indicator, Notice when only elements that take
      * focus by script (tabindex="-1") are uncovered, null when nothing keyboard-reachable is left uncovered.
+     * Warning when that is not certain: $base, or a rule that may paint an indicator on the element, cannot be
+     * evaluated or was not reached before the deadline. A selector that needs a name the page does not have
+     * (CssParser::cannotMatch()) matches nothing.
      *
      * @param  list<string>  $indicators  base selectors of focus rules that paint an indicator
      * @param  list<array{base: string, parts: array{style: ?string, width: ?string, color: ?string}}>  $outlines
-     * @param  array<string, array<int, DOMElement>>  $matches  element ids per base selector (cache)
+     * @param  array<string, mixed>  $matches  what these rules paint (painted(); a cache, empty in the first call)
      */
     protected function uncoveredSeverity(CssParser $parser, string $base, array $indicators, array $outlines, array &$matches): ?Severity
     {
-        if (in_array($base, $indicators, true)) {
+        if (in_array($base, $indicators, true) || $parser->cannotMatch($base)) {
             return null;
         }
 
+        if (microtime(true) > $this->deadline) {
+            return Severity::Warning;
+        }
+
         $expression = $this->expressionDuringFocus($parser, $base);
+        $elements = $this->query($expression ?? $this->widestExpression($parser, $base));
 
-        if ($expression === null) {
-            return Severity::Error;
+        if ($elements === []) {
+            return null;
         }
 
-        $matching = function (string $selector) use ($parser, &$matches): array {
-            if (! isset($matches[$selector])) {
-                $ids = [];
-                $selectorExpression = $parser->simpleSelectorToXpath($selector);
-
-                foreach ($selectorExpression === null ? [] : $this->query($selectorExpression) as $element) {
-                    $ids[spl_object_id($element)] = $element; // kept alive so the object id stays this node's
-                }
-
-                $matches[$selector] = $ids;
-            }
-
-            return $matches[$selector];
-        };
-
-        $covered = [];
-
-        foreach ($indicators as $indicator) {
-            $covered += $matching($indicator);
-        }
-
+        $matches = $matches ?: $this->painted($parser, $indicators, $outlines);
         $severity = null;
 
-        foreach ($this->query($expression) as $element) {
+        foreach ($elements as $element) {
             $id = spl_object_id($element);
 
-            if (isset($covered[$id])) {
+            if (isset($matches['covered'][$id])) {
                 continue;
             }
 
@@ -185,26 +196,92 @@ class FocusAnalyzer extends BaseAnalyzer
                 continue;
             }
 
-            $parts = [];
+            $parts = $this->mergeParts(array_filter([$matches['parts'][$id] ?? null, $matches['bases'][$base] ?? null, $matches['bases'][''] ?? null]));
 
-            foreach ($outlines as $outline) {
-                if ($outline['base'] === '' || $outline['base'] === $base || isset($matching($outline['base'])[$id])) {
-                    $parts[] = $outline['parts'];
-                }
-            }
-
-            if ($this->outlineVisible($this->mergeParts($parts))) {
+            if ($this->outlineVisible($parts)) {
                 continue;
             }
 
-            if ($focusable) {
+            if (! $focusable) {
+                $severity ??= Severity::Notice;
+
+                continue;
+            }
+
+            if ($expression !== null && $matches['complete'] && ! isset($matches['maybeCovered'][$id])
+                && ! $this->outlineVisible($this->mergeParts([$parts, $matches['maybeParts'][$id] ?? $parts]))) {
                 return Severity::Error;
             }
 
-            $severity = Severity::Notice;
+            $severity = Severity::Warning;
         }
 
         return $severity;
+    }
+
+    /**
+     * What the focus rules paint, by the object id of the element: `covered` by an indicator, and the outline `parts`;
+     * `maybeCovered` and `maybeParts` the same for the rules that cannot be evaluated. `bases` holds the parts per base
+     * selector. A rule that needs another state as well (OTHER_STATE) paints nothing for the keyboard. Not `complete`
+     * when the deadline passed before every rule that can match was read.
+     *
+     * @param  list<string>  $indicators
+     * @param  list<array{base: string, parts: array{style: ?string, width: ?string, color: ?string}}>  $outlines
+     * @return array{complete: bool, elements: array<int, DOMElement>, covered: array<int, true>, maybeCovered: array<int, true>, parts: array<int, array{style: ?string, width: ?string, color: ?string}>, maybeParts: array<int, array{style: ?string, width: ?string, color: ?string}>, bases: array<string, array{style: ?string, width: ?string, color: ?string}>}
+     */
+    private function painted(CssParser $parser, array $indicators, array $outlines): array
+    {
+        $painted = ['complete' => true, 'elements' => [], 'covered' => [], 'maybeCovered' => [], 'parts' => [], 'maybeParts' => [], 'bases' => []];
+
+        foreach ($outlines as $outline) {
+            $painted['bases'][$outline['base']] = $this->mergeParts([$painted['bases'][$outline['base']] ?? $outline['parts'], $outline['parts']]);
+        }
+
+        foreach (array_fill_keys($indicators, true) + $painted['bases'] as $base => $parts) {
+            if ($base === '' || preg_match(self::OTHER_STATE, $base) === 1 || $parser->cannotMatch($base)) {
+                continue;
+            }
+
+            if (microtime(true) > $this->deadline) {
+                $painted['complete'] = false;
+
+                break;
+            }
+
+            // A state in its arguments (`:is(:hover, :focus)`) never holds for the parser, but may while the element has focus.
+            $expression = preg_match(self::USER_ACTION_STATE, $base) === 1 ? null : $parser->simpleSelectorToXpath($base);
+            $maybe = $expression === null;
+
+            if ($maybe && $parts !== true) {
+                $parts = array_map(fn (?string $value) => $value === 'set' ? $value : null, $parts); // what it takes away is a reset of its own
+            }
+
+            foreach ($this->query($expression ?? $this->widestExpression($parser, $base)) as $element) {
+                $id = spl_object_id($element);
+                $painted['elements'][$id] = $element; // kept alive so the object id stays this node's
+
+                if ($parts === true) {
+                    $painted[$maybe ? 'maybeCovered' : 'covered'][$id] = true;
+                } else {
+                    $of = $maybe ? 'maybeParts' : 'parts';
+                    $painted[$of][$id] = $this->mergeParts([$parts, $painted[$of][$id] ?? $parts]);
+                }
+            }
+        }
+
+        return $painted;
+    }
+
+    /**
+     * The elements a selector that cannot be evaluated matches at most: those with the type, classes, ids and attributes
+     * of its last compound, every element when that has none or they cannot be evaluated either.
+     */
+    private function widestExpression(CssParser $parser, string $selector): string
+    {
+        $compounds = preg_split(self::COMBINATOR, preg_replace(self::PSEUDO, '', $selector) ?? '') ?: [''];
+        $subject = end($compounds);
+
+        return ($subject === '' ? null : $parser->simpleSelectorToXpath($subject)) ?? '//*';
     }
 
     /**
