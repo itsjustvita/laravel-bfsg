@@ -417,6 +417,25 @@ class ContrastAnalyzerTest extends AnalyzerTestCase
         $this->assertSame(['approximate'], $violation->tags);
     }
 
+    // The labeled control decides, as in the browser: template content is not in its DOM, a duplicate id counts once.
+    public function test_a_label_is_inactive_by_its_labeled_control_only(): void
+    {
+        $active = [
+            '<label class="btn">L <template><input disabled></template><input></label>',
+            '<template><input id="q" disabled></template><label for="q" class="btn">L</label><input id="q">',
+            '<label class="btn">L <input><input disabled></label>',
+            '<label for="none" class="btn">L <input disabled></label>',
+            '<label class="btn">L <input type="hidden" disabled><input></label>',
+        ];
+
+        foreach ($active as $body) {
+            $this->assertHasViolation($this->analyze($this->page('.btn{color:#aaa}', $body)), 'contrast.insufficient', severity: Severity::Error);
+        }
+
+        // x-if renders the only control
+        $this->assertSame([], $this->analyze($this->page('.btn{color:#aaa}', '<label class="btn">L <template x-if="a"><input disabled></template></label>')));
+    }
+
     public function test_inactive_components_are_exempt(): void
     {
         $css = '.btn{color:#bbb;background:#fff}';

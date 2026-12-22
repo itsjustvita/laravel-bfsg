@@ -39,9 +39,6 @@ class ContrastAnalyzer extends BaseAnalyzer
     /** Uncertainties of resolveColors() that leave a colour unknown; `limit` (a truncated index) and `stylesheets` (a stylesheet not read) alone do not. */
     private const UNKNOWN_COLOUR = ['backdrop', 'colour'];
 
-    /** Elements a label can label (HTML labelable elements; input unless type=hidden). */
-    private const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea'];
-
     protected string $key = 'contrast';
 
     protected string $description = 'Colour contrast of text';
@@ -412,36 +409,16 @@ class ContrastAnalyzer extends BaseAnalyzer
         return Element::isDisabled($element);
     }
 
-    /** Whether the label's labelled control (its for= target if labelable, else its first labelable descendant) is inactive. */
+    /** Whether the label's labeled control (HtmlDocument::labeledControl()) is inactive. */
     private function labelsDisabledControl(DOMElement $label): bool
     {
         if (isset($this->inactiveLabels[$label])) {
             return $this->inactiveLabels[$label];
         }
 
-        $control = null;
-
-        if ($label->hasAttribute('for')) {
-            $target = $this->document->elementsById()[$label->getAttribute('for')] ?? null;
-            $control = $target !== null && $this->isLabelable($target) ? $target : null;
-        } else {
-            foreach ($this->query('descendant::*[self::button or self::input or self::meter or self::output or self::progress or self::select or self::textarea]', $label) as $candidate) {
-                if ($this->isLabelable($candidate)) {
-                    $control = $candidate;
-
-                    break;
-                }
-            }
-        }
+        $control = $this->document->labeledControl($label);
 
         return $this->inactiveLabels[$label] = $control !== null && $this->isInactive($control, labels: false);
-    }
-
-    private function isLabelable(DOMElement $element): bool
-    {
-        $tag = Element::tag($element);
-
-        return in_array($tag, self::LABELABLE, true) && ($tag !== 'input' || Element::enumAttr($element, 'type') !== 'hidden');
     }
 
     protected function level(): string

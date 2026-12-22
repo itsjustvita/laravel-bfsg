@@ -350,6 +350,28 @@ final class HtmlDocument
     }
 
     /**
+     * The labeled control of $label by its static attributes: with `for` the element with that id if it is labelable, else
+     * its first labelable descendant. A control in a template, which x-if or v-if may render, counts only when there is no
+     * other and the document is not rendered.
+     *
+     * @internal used by ContrastAnalyzer, not part of the public API
+     */
+    public function labeledControl(DOMElement $label): ?DOMElement
+    {
+        $this->buildLabels();
+
+        if ($label->hasAttribute('for')) {
+            $target = $this->labelTarget($label->getAttribute('for'));
+
+            return $target !== null && Element::isLabelable($target) ? $target : null;
+        }
+
+        [, $first, $templated] = $this->labels[spl_object_id($label)] ?? [null, null, null];
+
+        return $first ?? ($this->rendered ? null : $templated);
+    }
+
+    /**
      * $read(), asked once per $label and $what and kept for the document: a label whose target is unknown (labelsOf()) may
      * count for every control it wraps, and one reading serves them all.
      *
