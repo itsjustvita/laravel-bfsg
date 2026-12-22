@@ -395,6 +395,57 @@ class ContrastPerformanceTest extends TestCase
         $this->assertLessThan(PerformanceBudget::seconds(2.5), $elapsed, sprintf('buildIndex() took %.2f s', $elapsed));
     }
 
+    /** @return array<string, array{0: string, 1: int}> */
+    public static function plainSelectorsOnADeepPage(): array
+    {
+        return [
+            'a class on every ancestor' => ['.a .x', 4800],
+            'two classes on every ancestor' => ['.a .b .x', 4800],
+            'the outermost ancestor decides' => ['.q1 .a .b .x', 0],
+            'types' => ['body div div p', 4800],
+            'no bucket' => ['.a [class]', 4996],
+            'a chain on every ancestor' => ['.a > .b > .a > .b p', 4800],
+        ];
+    }
+
+    // Read from the root downwards, `//a//x` collects every x once per a above it: 5 s for one selector.
+    #[Group('performance')]
+    #[DataProvider('plainSelectorsOnADeepPage')]
+    public function test_a_plain_selector_on_a_deep_document_stays_in_budget(string $selector, int $matches): void
+    {
+        $document = self::deepPage('');
+        $start = microtime(true);
+        $found = $document->query((new CssParser)->simpleSelectorToXpath($selector));
+        $elapsed = microtime(true) - $start;
+
+        $this->assertCount($matches, $found);
+        $this->assertLessThan(PerformanceBudget::seconds(1.0), $elapsed, sprintf('the query took %.2f s', $elapsed));
+    }
+
+    // MAX_INDEXED_RULES dark variants on a page that uses 2 000 of them.
+    #[Group('performance')]
+    public function test_a_stylesheet_at_the_rule_limit_is_read_within_the_time_budget(): void
+    {
+        $css = $body = '';
+
+        for ($i = 0; $i < CssParser::MAX_INDEXED_RULES; $i++) {
+            $css .= sprintf('.d%d:where(.dark, .dark *){color:#%06x}', $i, 0xE00000 + $i);
+        }
+
+        for ($i = 0; $i < 2000; $i++) {
+            $body .= sprintf('<div><p class="d%d">Text %d</p></div>', $i * 4, $i);
+        }
+
+        $document = HtmlDocument::fromHtml('<!DOCTYPE html><html lang="en" class="dark"><head><title>Limit</title><style>'.$css.'</style></head><body>'.$body.'</body></html>');
+        $start = microtime(true);
+        $parser = $document->cssParser()->buildIndex();
+        $elapsed = microtime(true) - $start;
+
+        $this->assertFalse($parser->isTruncated());
+        $this->assertSame('#e01f3c', $parser->resolveColors($document->query('//p[@class="d7996"]')[0])['foreground']->toHex());
+        $this->assertLessThan(PerformanceBudget::seconds(1.5), $elapsed, sprintf('buildIndex() took %.2f s', $elapsed));
+    }
+
     // D1: rules with a class bucket test only its elements, 2 000 of them on a deep document.
     #[Group('performance')]
     public function test_two_thousand_argument_list_rules_on_a_deep_document_stay_in_budget(): void

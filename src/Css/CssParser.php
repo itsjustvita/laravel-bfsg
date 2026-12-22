@@ -29,8 +29,8 @@ use Throwable;
  */
 class CssParser
 {
-    /** Upper bound of indexed rules; only rules carrying one of INDEXED_PROPERTIES count. */
-    public const MAX_INDEXED_RULES = 2000;
+    /** Upper bound of indexed rules; only rules carrying one of INDEXED_PROPERTIES count (Filament's stylesheet has about 2,400 of them). */
+    public const MAX_INDEXED_RULES = 8000;
 
     /** Upper bound of rules indexed only for their custom properties (no INDEXED_PROPERTIES); a separate budget, so they never push colour rules out. */
     public const MAX_CUSTOM_PROPERTY_RULES = 4000;
@@ -104,6 +104,9 @@ class CssParser
 
     /** Weight of all simple selectors of a selector with lists, each tested once per candidate (128 classes: about 0.6 s with 5 000 candidates). */
     private const MAX_LIST_WEIGHT = 384;
+
+    /** Compounds up to which a selector without lists is read from the subject upwards; the parents of a longer one would nest deeper than libxml's expression parser goes. */
+    private const MAX_UPWARD_COMPOUNDS = 64;
 
     /**
      * What a selector uses of the list bounds (compounds()); `lists`: whether it has an argument list, else none applies;
@@ -1564,7 +1567,22 @@ class CssParser
 
     public static function stripComments(string $css): string
     {
-        return preg_replace('~/\*.*?(\*/|$)~s', '', $css) ?? $css;
+        $result = '';
+        $position = 0;
+
+        // No regular expression: one comment beyond pcre.backtrack_limit (an inlined source map) would keep them all.
+        while (($open = strpos($css, '/*', $position)) !== false) {
+            $result .= substr($css, $position, $open - $position);
+            $close = strpos($css, '*/', $open + 2);
+
+            if ($close === false) {
+                return $result;
+            }
+
+            $position = $close + 2;
+        }
+
+        return $position === 0 ? $css : $result.substr($css, $position);
     }
 
     /**
@@ -1763,7 +1781,7 @@ class CssParser
             return null;
         }
 
-        if ($usage['lists']) {
+        if ($usage['lists'] || count($compounds) <= self::MAX_UPWARD_COMPOUNDS) {
             // Read from the subject upwards: `//a//b` collects every b once per a above it, quadratic on a deep document.
             $subject = $this->subjectConditions($compounds, 0, $usage);
 

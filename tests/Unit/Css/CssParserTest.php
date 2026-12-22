@@ -649,6 +649,56 @@ class CssParserTest extends TestCase
         $this->assertSame('a{}', CssParser::stripComments('a/* x */{}'));
     }
 
+    // An inlined source map is one comment of hundreds of kilobytes; without the JIT a regular expression gives up on it.
+    public function test_comments_of_any_length_are_removed(): void
+    {
+        $long = '/*# sourceMappingURL=data:application/json;base64,'.str_repeat('A*', 600000).' */';
+        $jit = ini_set('pcre.jit', '0');
+
+        try {
+            $this->assertSame('a{}b{}', CssParser::stripComments("a{}{$long}b{}"));
+        } finally {
+            ini_set('pcre.jit', (string) $jit);
+        }
+
+        $this->assertSame('ab', CssParser::stripComments('a/**//*/ x */b/* open'));
+        $this->assertSame('a / b * c', CssParser::stripComments('a / b * c'));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> a selector and the same read from the root downwards */
+    public static function plainSelectorsReadUpwards(): array
+    {
+        $class = fn (string $name): string => "[contains(concat(' ', normalize-space(@class), ' '), ' {$name} ')]";
+
+        return [
+            'descendant' => ['.dark p', '//*'.$class('dark').'//p'],
+            'child' => ['section > div', '//section/div'],
+            'two descendants' => ['main .n2 i', '//main//*'.$class('n2').'//i'],
+            'a child below a descendant' => ['.n1 > .n2 .n3', '//*'.$class('n1').'/*'.$class('n2').'//*'.$class('n3')],
+            'a descendant below a child' => ['.n1 .n4 > .n2 > i', '//*'.$class('n1').'//*'.$class('n4').'/*'.$class('n2').'/i'],
+            'the nearest does not fit' => ['.n4 .n2 .n2 i', '//*'.$class('n4').'//*'.$class('n2').'//*'.$class('n2').'//i'],
+            'no match' => ['.n3 .n1', '//*'.$class('n3').'//*'.$class('n1')],
+        ];
+    }
+
+    #[DataProvider('plainSelectorsReadUpwards')]
+    public function test_plain_selectors_match_the_same_elements_read_upwards(string $selector, string $downwards): void
+    {
+        $document = HtmlDocument::fromHtml(self::ARGUMENT_LIST_PAGE);
+        $paths = fn (string $expression): array => array_map(fn (DOMElement $element) => $element->getNodePath(), $document->query($expression));
+
+        $this->assertSame($paths($downwards), $paths((new CssParser)->simpleSelectorToXpath($selector)));
+    }
+
+    // Read upwards the parents of a compound nest, and libxml's expression parser stops at a depth.
+    public function test_a_plain_selector_of_any_length_is_evaluated(): void
+    {
+        $selector = 'main'.str_repeat(' > *', 2000).' > p, main'.str_repeat(' div', 2000).' p';
+        [$parser, $document] = $this->parsed($selector.'{color:#111} main p{color:#222}', '<main><p id="t">x</p></main>');
+
+        $this->assertSame('#222222', $parser->resolveColors($this->target($document))['foreground']->toHex());
+    }
+
     public function test_index_is_used_even_without_matching_rules(): void
     {
         [$parser, $document] = $this->parsed('', '<p id="t">x</p>');
